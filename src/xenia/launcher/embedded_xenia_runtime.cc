@@ -19,7 +19,8 @@ namespace {
 // Match the standalone setup thread while keeping the borrowed window's UI
 // context serviced. Always join before accessing or destroying guest state.
 template <typename Work>
-auto RunWithUIPump(EmbeddedAppContext& context, Work&& work) {
+auto RunWithUIPump(EmbeddedAppContext& context, Work&& work,
+                   bool propagate_callback_failure = true) {
   auto task = std::async(std::launch::async, std::forward<Work>(work));
   std::exception_ptr callback_failure;
   while (task.wait_for(std::chrono::milliseconds(2)) !=
@@ -33,7 +34,8 @@ auto RunWithUIPump(EmbeddedAppContext& context, Work&& work) {
     }
   }
   auto result = task.get();
-  if (callback_failure) std::rethrow_exception(callback_failure);
+  if (callback_failure && propagate_callback_failure)
+    std::rethrow_exception(callback_failure);
   return result;
 }
 
@@ -166,10 +168,12 @@ bool EmbeddedXeniaRuntime::Shutdown() {
       // Kernel termination may wait for guest threads that have queued
       // synchronous UI work. Keep the UI thread pumping those callbacks
       // while a joined worker performs termination. No other emulator
-      // operation may run until the worker completes.
+      // operation may run until the worker completes. A callback exception
+      // must not mask a successful termination; the thread-state check below
+      // still gates release. Worker exceptions continue to propagate.
       if (RunWithUIPump(context_, [this]() {
             return emulator_->TerminateTitle();
-          }) != X_STATUS_SUCCESS) {
+          }, false) != X_STATUS_SUCCESS) {
         return false;
       }
     }
