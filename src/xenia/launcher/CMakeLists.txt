@@ -62,4 +62,37 @@ if(XENIA_BUILD_EMBEDDED_UWP)
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/embedded-xenia/$<CONFIG>"
   )
   xe_target_defaults(uaibrain_xenia_embedded)
+
+  # A direct local build must produce the same staging contract as CI.
+  # Jadyx rejects runtime directories without both provenance files.
+  find_package(Git REQUIRED)
+  set(_embedded_provenance_script "${CMAKE_CURRENT_BINARY_DIR}/stage_embedded_provenance.cmake")
+  file(CONFIGURE OUTPUT "${_embedded_provenance_script}" CONTENT [=[
+execute_process(
+  COMMAND "${GIT_EXECUTABLE}" rev-parse --verify HEAD
+  WORKING_DIRECTORY "${SOURCE_DIR}"
+  RESULT_VARIABLE _result
+  OUTPUT_VARIABLE _revision
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(NOT "${_result}" STREQUAL "0" OR NOT _revision MATCHES "^[0-9a-fA-F]+$")
+  message(FATAL_ERROR "Cannot determine embedded Xenia source revision: ${_result}")
+endif()
+string(LENGTH "${_revision}" _revision_length)
+if(NOT _revision_length EQUAL 40 AND NOT _revision_length EQUAL 64)
+  message(FATAL_ERROR "Invalid embedded Xenia source revision")
+endif()
+file(WRITE "${OUTPUT_DIR}/source-revision.txt" "${_revision}\n")
+]=] @ONLY)
+  add_custom_command(TARGET uaibrain_xenia_embedded POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${PROJECT_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:uaibrain_xenia_embedded>/LICENSE"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+      "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+      "-DOUTPUT_DIR=$<TARGET_FILE_DIR:uaibrain_xenia_embedded>"
+      -P "${_embedded_provenance_script}"
+    COMMENT "Staging embedded Xenia license and source revision"
+    VERBATIM
+  )
 endif()
