@@ -22,6 +22,29 @@
 #endif
 
 namespace xe {
+namespace {
+
+HANDLE OpenMappedFile(const std::filesystem::path& path, DWORD access,
+                      DWORD share, DWORD disposition) {
+#ifdef XE_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+  return CreateFileW(path.c_str(), access, share, nullptr, disposition,
+                     FILE_ATTRIBUTE_NORMAL, nullptr);
+#else
+  return CreateFile2(path.c_str(), access, share, disposition, nullptr);
+#endif
+}
+
+bool GetMappedFileLength(HANDLE file, size_t offset, size_t* length) {
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 ||
+      static_cast<uint64_t>(size.QuadPart) < offset) {
+    return false;
+  }
+  *length = static_cast<size_t>(size.QuadPart) - offset;
+  return true;
+}
+
+}  // namespace
 
 class Win32MappedMemory : public MappedMemory {
  public:
@@ -70,26 +93,27 @@ class Win32MappedMemory : public MappedMemory {
     size_t aligned_offset = offset & ~(memory::allocation_granularity() - 1);
     size_t aligned_length = length + (offset - aligned_offset);
 
-    UnmapViewOfFile(data_);
+    size_t mapped_length = aligned_length;
+    if (!length && !GetMappedFileLength(file_handle, aligned_offset,
+                                        &mapped_length)) {
+      return false;
+    }
+    if (data_) UnmapViewOfFile(data_);
+    data_ = nullptr;
+    size_ = 0;
 #ifdef XE_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
-    data_ = MapViewOfFile(mapping_handle, view_access_, aligned_offset >> 32,
-                          aligned_offset & 0xFFFFFFFF, aligned_length);
+    data_ = reinterpret_cast<uint8_t*>(MapViewOfFile(mapping_handle, view_access_, aligned_offset >> 32,
+                          aligned_offset & 0xFFFFFFFF, aligned_length));
 #else
-    data_ = MapViewOfFileFromApp(mapping_handle, ULONG(view_access_),
-                                 ULONG64(aligned_offset), aligned_length);
+    data_ = reinterpret_cast<uint8_t*>(MapViewOfFileFromApp(
+        mapping_handle, ULONG(view_access_), ULONG64(aligned_offset),
+        aligned_length));
 #endif
     if (!data_) {
       return false;
     }
 
-    if (length) {
-      size_ = aligned_length;
-    } else {
-      DWORD length_high;
-      size_t map_length = GetFileSize(file_handle, &length_high);
-      map_length |= static_cast<uint64_t>(length_high) << 32;
-      size_ = map_length - aligned_offset;
-    }
+    size_ = mapped_length;
 
     return true;
   }
@@ -134,8 +158,7 @@ std::unique_ptr<MappedMemory> MappedMemory::Open(
   auto mm = std::make_unique<Win32MappedMemory>();
   mm->view_access_ = view_access;
 
-  mm->file_handle = CreateFile(path.c_str(), file_access, file_share, nullptr,
-                               create_mode, FILE_ATTRIBUTE_NORMAL, nullptr);
+  mm->file_handle = OpenMappedFile(path, file_access, file_share, create_mode);
   if (mm->file_handle == Win32MappedMemory::kFileHandleInvalid) {
     return nullptr;
   }
@@ -169,10 +192,11 @@ std::unique_ptr<MappedMemory> MappedMemory::Open(
   if (length) {
     mm->size_ = aligned_length;
   } else {
-    DWORD length_high;
-    size_t map_length = GetFileSize(mm->file_handle, &length_high);
-    map_length |= static_cast<uint64_t>(length_high) << 32;
-    mm->size_ = map_length - aligned_offset;
+    size_t mapped_length = 0;
+    if (!GetMappedFileLength(mm->file_handle, aligned_offset, &mapped_length)) {
+      return nullptr;
+    }
+    mm->size_ = mapped_length;
   }
 
   return std::move(mm);
@@ -252,8 +276,7 @@ class Win32ChunkedMappedMemoryWriter : public ChunkedMappedMemoryWriter {
       DWORD mapping_protect = PAGE_READWRITE;
       DWORD view_access = FILE_MAP_READ | FILE_MAP_WRITE;
 
-      file_handle_ = CreateFile(path.c_str(), file_access, file_share, nullptr,
-                                create_mode, FILE_ATTRIBUTE_NORMAL, nullptr);
+      file_handle_ = OpenMappedFile(path, file_access, file_share, create_mode);
       if (file_handle_ == Win32MappedMemory::kFileHandleInvalid) {
         return false;
       }
