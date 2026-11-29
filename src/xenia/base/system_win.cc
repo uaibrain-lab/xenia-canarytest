@@ -7,13 +7,20 @@
  ******************************************************************************
  */
 
+#include <winapifamily.h>
+
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <map>
 #include "xenia/base/platform_win.h"
+#else
+#include "xenia/base/logging.h"
+#endif
 #include "xenia/base/string.h"
 #include "xenia/base/system.h"
 
 namespace xe {
 
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 void LaunchWebBrowser(const std::string_view url) {
   auto wide_url = xe::to_utf16(url);
   ShellExecuteW(nullptr, L"open", reinterpret_cast<LPCWSTR>(wide_url.c_str()),
@@ -76,5 +83,45 @@ bool IsUseNexusForGameBarEnabled() {
 
   return static_cast<bool>(value);
 }
+
+#else
+// The embedded engine must not open a desktop shell, create a modal HWND,
+// or change the host process's scheduling and registry settings.
+void LaunchWebBrowser(const std::string_view url) {
+  XELOGW("Embedded Xenia: external browser request unavailable: {}", url);
+}
+
+void LaunchFileExplorer(const std::filesystem::path& path) {
+  XELOGW("Embedded Xenia: external file explorer unavailable: {}", path);
+}
+
+void ShowSimpleMessageBox(SimpleMessageBoxType type,
+                          const std::string_view message) {
+  // A synchronous desktop dialog cannot own the borrowed CoreWindow.
+  // Keep the diagnostic visible in the engine log instead of blocking it.
+  switch (type) {
+    case SimpleMessageBoxType::Error:
+      XELOGE("Embedded Xenia: {}", message);
+      break;
+    case SimpleMessageBoxType::Warning:
+      XELOGW("Embedded Xenia: {}", message);
+      break;
+    default:
+      XELOGI("Embedded Xenia: {}", message);
+      break;
+  }
+}
+
+bool SetProcessPriorityClass(const uint32_t priority_class) {
+  XELOGW("Embedded Xenia: host priority change unavailable: {}",
+         priority_class);
+  return false;
+}
+
+bool IsUseNexusForGameBarEnabled() {
+  // The desktop Game Bar registry setting is not applicable to Xbox UWP.
+  return false;
+}
+#endif  // WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 
 }  // namespace xe
