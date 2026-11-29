@@ -8,7 +8,15 @@
  */
 
 #include <io.h>
+#include <winapifamily.h>
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <shlobj.h>
+#else
+#include <roapi.h>
+#include <windows.storage.h>
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
+#endif
 
 #include <string>
 
@@ -38,6 +46,23 @@ std::filesystem::path to_path(const std::u16string_view source) {
 }
 
 namespace filesystem {
+namespace {
+
+HANDLE OpenNativeFile(const std::filesystem::path& path, DWORD access,
+                      DWORD share, DWORD disposition, DWORD flags = 0) {
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+  return CreateFileW(path.c_str(), access, share, nullptr, disposition,
+                     FILE_ATTRIBUTE_NORMAL | flags, nullptr);
+#else
+  CREATEFILE2_EXTENDED_PARAMETERS parameters{};
+  parameters.dwSize = sizeof(parameters);
+  parameters.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+  parameters.dwFileFlags = flags;
+  return CreateFile2(path.c_str(), access, share, disposition, &parameters);
+#endif
+}
+
+}  // namespace
 
 std::filesystem::path GetExecutablePath() {
   wchar_t* path;
@@ -51,18 +76,51 @@ std::filesystem::path GetExecutableFolder() {
 
 std::filesystem::path GetUserFolder() {
   std::filesystem::path result;
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
   PWSTR path;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT,
                                      nullptr, &path))) {
     result.assign(path);
     CoTaskMemFree(path);
   }
+#else
+  // The packaged engine must never fall back to the read-only executable
+  // folder or a desktop Documents path. The host supplies its explicit
+  // storage root; callers needing the default use the package's LocalFolder.
+  const HRESULT initialized = RoInitialize(RO_INIT_MULTITHREADED);
+  if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return result;
+  struct ApartmentScope {
+    HRESULT initialized;
+    ~ApartmentScope() {
+      if (SUCCEEDED(initialized)) RoUninitialize();
+    }
+  } apartment{initialized};
+  using namespace ABI::Windows::Storage;
+  using Microsoft::WRL::ComPtr;
+  using Microsoft::WRL::Wrappers::HString;
+  using Microsoft::WRL::Wrappers::HStringReference;
+  ComPtr<IApplicationDataStatics> statics;
+  ComPtr<IApplicationData> data;
+  ComPtr<IStorageFolder> folder;
+  ComPtr<IStorageItem> item;
+  HString path;
+  if (SUCCEEDED(RoGetActivationFactory(
+          HStringReference(RuntimeClass_Windows_Storage_ApplicationData).Get(),
+          IID_PPV_ARGS(&statics))) &&
+      SUCCEEDED(statics->get_Current(&data)) &&
+      SUCCEEDED(data->get_LocalFolder(&folder)) &&
+      SUCCEEDED(folder.As(&item)) &&
+      SUCCEEDED(item->get_Path(path.GetAddressOf()))) {
+    UINT32 length = 0;
+    const wchar_t* value = WindowsGetStringRawBuffer(path.Get(), &length);
+    if (length) result = std::wstring(value, length);
+  }
+#endif
   return result;
 }
 
 bool CreateEmptyFile(const std::filesystem::path& path) {
-  auto handle = CreateFileW(path.c_str(), 0, 0, nullptr, CREATE_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL, nullptr);
+  auto handle = OpenNativeFile(path, GENERIC_WRITE, 0, CREATE_ALWAYS);
   if (handle == INVALID_HANDLE_VALUE) {
     return false;
   }
@@ -195,9 +253,8 @@ std::unique_ptr<FileHandle> FileHandle::OpenExisting(
   DWORD share_mode = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
   // We assume we've already created the file in the caller.
   DWORD creation_disposition = OPEN_EXISTING;
-  HANDLE handle = CreateFileW(
-      path.c_str(), open_access, share_mode, nullptr, creation_disposition,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  HANDLE handle = OpenNativeFile(path, open_access, share_mode,
+                                 creation_disposition, FILE_FLAG_BACKUP_SEMANTICS);
   if (handle == INVALID_HANDLE_VALUE) {
     // TODO(benvanik): pick correct response.
     return nullptr;
