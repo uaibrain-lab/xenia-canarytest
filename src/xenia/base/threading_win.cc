@@ -604,7 +604,13 @@ class Win32Thread : public Win32Handle<Thread> {
 
   void QueueUserCallback(std::function<void()> callback) override {
     auto apc_data = new ApcData({std::move(callback)});
-    QueueUserAPC(DispatchApc, handle_, reinterpret_cast<ULONG_PTR>(apc_data));
+    if (!QueueUserAPC(DispatchApc, handle_,
+                      reinterpret_cast<ULONG_PTR>(apc_data))) {
+      // A guest thread may have exited during embedded runtime shutdown.
+      // Windows does not take ownership of the callback on failure.
+      delete apc_data;
+      LOG_LASTERROR();
+    }
   }
 
   bool Resume(uint32_t* out_previous_suspend_count = nullptr) override {
