@@ -23,11 +23,14 @@
 #include <ObjBase.h>
 #include <SDKDDKVer.h>
 #include <bcrypt.h>
+#include <winapifamily.h>
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <tpcshrd.h>
+#endif
 #include <windows.h>
 #include <windowsx.h>
 #undef DeleteBitmap
