@@ -188,18 +188,32 @@ bool EmbeddedXeniaRuntime::Shutdown() {
 }
 
 void EmbeddedXeniaRuntime::ReleaseRuntime() {
-  context_.ExecutePendingFunctionsFromUIThread();
+  // A deferred function is removed from the queue before invocation. Retry
+  // draining after a callback exception so later callbacks run while their
+  // referenced objects are still alive. Do not suppress presenter/close errors.
+  const auto drain = [this]() {
+    for (;;) {
+      try {
+        context_.ExecutePendingFunctionsFromUIThread();
+        return;
+      } catch (...) {
+        // Continue with the remaining queued functions.
+      }
+    }
+  };
+  drain();
   window_.SetPresenter(nullptr);
   // Close the borrowed wrapper while its listeners are still alive. This
   // only closes the Xenia wrapper, not the host CoreWindow.
   window_.RequestClose();
+  drain();
   backend_.reset();
   emulator_.reset();
   if (frame_limit_overridden_) {
     if (auto* setting = FrameLimitCvar()) setting->ClearCommandLineValue();
     frame_limit_overridden_ = false;
   }
-  context_.ExecutePendingFunctionsFromUIThread();
+  drain();
 }
 
 }  // namespace xe::launcher
