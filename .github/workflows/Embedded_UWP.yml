@@ -71,7 +71,7 @@ jobs:
 
       - name: Configure WindowsStore x64
         run: |
-          cmake -S . -B build-embedded-uwp -G "Visual Studio 18 2026" -A x64 -DCMAKE_SYSTEM_NAME=WindowsStore -DCMAKE_SYSTEM_VERSION=10.0 -DXENIA_BUILD_LAUNCHER=ON -DXENIA_BUILD_EMBEDDED_UWP=ON
+          cmake -S . -B build-embedded-uwp -G "Visual Studio 18 2026" -A x64 -DCMAKE_SYSTEM_NAME=WindowsStore "-DCMAKE_SYSTEM_VERSION=10.0" -DXENIA_BUILD_LAUNCHER=ON -DXENIA_BUILD_EMBEDDED_UWP=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build embedded engine
