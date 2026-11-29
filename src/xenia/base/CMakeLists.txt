@@ -4,6 +4,11 @@ xe_platform_sources(xenia-base ${CMAKE_CURRENT_SOURCE_DIR})
 file(GLOB _base_exclude   "${CMAKE_CURRENT_SOURCE_DIR}/console_app_main_*.cc"
   "${CMAKE_CURRENT_SOURCE_DIR}/main_init_*.cc"
 )
+# The embedded Store runtime owns no Win32 process entry point. The desktop
+# startup helper requires a generated version.h and desktop-only APIs.
+if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore" AND XENIA_BUILD_EMBEDDED_UWP)
+  list(APPEND _base_exclude "${CMAKE_CURRENT_SOURCE_DIR}/main_win.cc")
+endif()
 get_target_property(_base_srcs xenia-base SOURCES)
 if(_base_exclude AND _base_srcs)
   list(REMOVE_ITEM _base_srcs ${_base_exclude})
