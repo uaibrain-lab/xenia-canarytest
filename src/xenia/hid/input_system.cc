@@ -16,9 +16,9 @@
 #include "xenia/hid/input_driver.h"
 #include "xenia/kernel/util/shim_utils.h"
 
-#ifdef XE_PLATFORM_WIN32
+#if defined(XE_HAS_HARDWARE_PORTAL)
 #include "xenia/hid/portal/hardware_portal.h"
-#endif  // XE_PLATFORM_WIN32
+#endif  // XE_HAS_HARDWARE_PORTAL
 
 namespace xe {
 namespace hid {
@@ -33,9 +33,9 @@ DEFINE_double(
     "Defines deadzone level for right stick. Allowed range [0.0-1.0].", "HID");
 
 InputSystem::InputSystem(xe::ui::Window* window) : window_(window) {
-#ifdef XE_PLATFORM_WIN32
+#if defined(XE_HAS_HARDWARE_PORTAL)
   portal_ = std::make_unique<HardwarePortal>();
-#endif  // XE_PLATFORM_WIN32
+#endif  // XE_HAS_HARDWARE_PORTAL
 }
 
 InputSystem::~InputSystem() = default;
