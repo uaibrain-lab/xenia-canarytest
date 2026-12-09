@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include <cstdlib>
 #include <winternl.h>
 #include "xenia/base/assert.h"
 #include "xenia/base/chrono_steady_cast.h"
@@ -56,6 +57,10 @@ XE_NTDLL_IMPORT(NtReleaseSemaphore, cls_NtReleaseSemaphore,
 XE_NTDLL_IMPORT(NtDelayExecution, cls_NtDelayExecution,
                 NtDelayExecutionPointer);
 XE_NTDLL_IMPORT(NtQueryEvent, cls_NtQueryEvent, NtQueryEventPointer);
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+XE_NTDLL_IMPORT(NtTerminateThread, cls_NtTerminateThread,
+                NtTerminateThreadPointer);
+#endif
 namespace xe {
 namespace threading {
 
@@ -642,7 +647,26 @@ class Win32Thread : public Win32Handle<Thread> {
   }
 
   void Terminate(int exit_code) override {
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
     TerminateThread(handle_, exit_code);
+#else
+    // Preserve the existing explicit termination semantics on the Store
+    // target rather than pretending that a suspended guest thread has exited.
+    if (WaitForSingleObject(handle_, 0) == WAIT_OBJECT_0) {
+      return;
+    }
+    if (!NtTerminateThreadPointer) {
+      XELOGE("Native thread termination is unavailable");
+      std::abort();
+    }
+    const NTSTATUS status = NtTerminateThreadPointer.invoke<NTSTATUS>(
+        handle_, static_cast<NTSTATUS>(exit_code));
+    if (status < 0 && WaitForSingleObject(handle_, 0) != WAIT_OBJECT_0) {
+      XELOGE("NtTerminateThread failed: 0x{:08X}",
+             static_cast<uint32_t>(status));
+      std::abort();
+    }
+#endif
   }
 
  private:

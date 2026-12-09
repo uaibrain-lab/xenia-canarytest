@@ -9,7 +9,10 @@
 
 #include "xenia/base/exception_handler.h"
 
+#include <cstdlib>
+
 #include "xenia/base/assert.h"
+#include "xenia/base/logging.h"
 #include "xenia/base/math.h"
 #include "xenia/base/platform_win.h"
 
@@ -17,8 +20,13 @@ namespace xe {
 
 // Handle of the added VectoredExceptionHandler.
 void* veh_handle_ = nullptr;
-// Handle of the added VectoredContinueHandler.
-void* vch_handle_ = nullptr;
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+// Use the existing native API resolver on Windows Store builds, whose SDK
+// headers do not expose the Win32 vectored exception registration APIs.
+XE_NTDLL_IMPORT(RtlAddVectoredExceptionHandler, cls_RtlAddVEH, rtl_add_veh);
+XE_NTDLL_IMPORT(RtlRemoveVectoredExceptionHandler, cls_RtlRemoveVEH,
+                rtl_remove_veh);
+#endif
 
 // This can be as large as needed, but isn't often needed.
 // As we will be sometimes firing many exceptions we want to avoid having to
@@ -133,12 +141,20 @@ LONG CALLBACK ExceptionHandlerCallback(PEXCEPTION_POINTERS ex_info) {
 
 void ExceptionHandler::Install(Handler fn, void* data) {
   if (!veh_handle_) {
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
     veh_handle_ = AddVectoredExceptionHandler(1, ExceptionHandlerCallback);
-
-    if (IsDebuggerPresent()) {
-      // TODO(benvanik): do we need a continue handler if a debugger is
-      // attached?
-      // vch_handle_ = AddVectoredContinueHandler(1, ExceptionHandlerCallback);
+#else
+    // The JIT relies on real exception handling. Do not start it if the
+    // target does not expose both native registration and removal functions.
+    if (rtl_add_veh && rtl_remove_veh) {
+      veh_handle_ = rtl_add_veh.invoke<PVOID>(
+          ULONG(1), static_cast<PVECTORED_EXCEPTION_HANDLER>(
+                        ExceptionHandlerCallback));
+    }
+#endif
+    if (!veh_handle_) {
+      XELOGE("Unable to install the Xenia vectored exception handler");
+      std::abort();
     }
   }
 
@@ -173,12 +189,16 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
   }
   if (!has_any) {
     if (veh_handle_) {
-      RemoveVectoredExceptionHandler(veh_handle_);
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+      const ULONG removed = RemoveVectoredExceptionHandler(veh_handle_);
+#else
+      const ULONG removed = rtl_remove_veh.invoke<ULONG>(veh_handle_);
+#endif
+      if (!removed) {
+        XELOGE("Unable to remove the Xenia vectored exception handler");
+        std::abort();
+      }
       veh_handle_ = nullptr;
-    }
-    if (vch_handle_) {
-      RemoveVectoredContinueHandler(vch_handle_);
-      vch_handle_ = nullptr;
     }
   }
 }
