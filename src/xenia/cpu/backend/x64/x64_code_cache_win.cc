@@ -21,10 +21,12 @@
 #include "xenia/cpu/function.h"
 
 // Function pointer definitions
-using FnRtlAddGrowableFunctionTable = decltype(&RtlAddGrowableFunctionTable);
-using FnRtlGrowFunctionTable = decltype(&RtlGrowFunctionTable);
-using FnRtlDeleteGrowableFunctionTable =
-    decltype(&RtlDeleteGrowableFunctionTable);
+// These exports are resolved dynamically. The Store SDK omits their desktop
+// declarations, but the native signatures are identical on x64.
+using FnRtlAddGrowableFunctionTable = DWORD(NTAPI*)(
+    PVOID*, PRUNTIME_FUNCTION, DWORD, DWORD, ULONG_PTR, ULONG_PTR);
+using FnRtlGrowFunctionTable = VOID(NTAPI*)(PVOID, DWORD);
+using FnRtlDeleteGrowableFunctionTable = VOID(NTAPI*)(PVOID);
 
 namespace xe {
 namespace cpu {

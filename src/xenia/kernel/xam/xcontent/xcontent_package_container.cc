@@ -193,7 +193,7 @@ X_RESULT ContentPackageContainer::SetThumbnail(
     return X_ERROR_INSUFFICIENT_BUFFER;
   }
 
-  header_.content_metadata.thumbnail_size = thumbnail.size();
+  header_.content_metadata.thumbnail_size = static_cast<uint32_t>(thumbnail.size());
   memcpy(header_.content_metadata.thumbnail, thumbnail.data(),
          thumbnail.size());
   return X_ERROR_SUCCESS;

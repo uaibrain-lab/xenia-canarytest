@@ -214,9 +214,11 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
   }
 #endif
 #if XE_PLATFORM_WIN32
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | WINAPI_PARTITION_GAMES)
   if (instance_extensions.ext_KHR_win32_surface) {
     type_flags |= Surface::kTypeFlag_Win32Hwnd;
   }
+#endif
 #endif
   return type_flags;
 }
@@ -603,6 +605,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
       } break;
 #endif
 #if XE_PLATFORM_WIN32
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | WINAPI_PARTITION_GAMES)
       case Surface::kTypeIndex_Win32Hwnd: {
         auto& win32_hwnd_surface =
             static_cast<const Win32HwndSurface&>(new_surface);
@@ -617,6 +620,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
             ifn.vkCreateWin32SurfaceKHR(instance, &surface_create_info, nullptr,
                                         &paint_context_.vulkan_surface);
       } break;
+#endif
 #endif
       default:
         assert_unhandled_case(surface_type);
