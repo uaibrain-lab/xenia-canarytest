@@ -55,6 +55,7 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   bool boot_graphics_overridden_ = false;
   bool used_ = false;
   bool released_ = false;
+  bool logging_owned_ = false;
 };
 
 }  // namespace xe::launcher

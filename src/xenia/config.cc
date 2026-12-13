@@ -305,6 +305,34 @@ void SetupConfig(const std::filesystem::path& config_folder) {
   }
 }
 
+void ClearEmbeddedGameConfig() {
+  if (cvar::ConfigVars) {
+    for (auto& it : *cvar::ConfigVars) it.second->ClearGameConfigValue();
+  }
+}
+
+void LoadEmbeddedGameConfig(const std::filesystem::path& root,
+                            std::string_view title_id) {
+  ClearEmbeddedGameConfig();
+  if (!cvar::ConfigVars || !root.is_absolute()) return;
+  const auto path = root / "config" / (std::string(title_id) + game_config_suffix);
+  if (!std::filesystem::exists(path)) return;
+  try {
+    // Parse without the standalone FatalError path: a bad optional title
+    // config must not terminate the entire launcher.
+    const auto config = ParseFile(path);
+    for (auto& it : *cvar::ConfigVars) {
+      auto* var = it.second;
+      const auto node = config.at_path(toml::path(var->category() + "." + var->name()));
+      if (node) var->LoadGameConfigValue(node.node());
+    }
+    XELOGI("Loaded embedded game config: {}", path);
+  } catch (const std::exception& error) {
+    ClearEmbeddedGameConfig();
+    XELOGW("Ignoring invalid embedded game config: {}", error.what());
+  }
+}
+
 void LoadGameConfig(const std::string_view title_id) {
   const auto game_config_folder = config_folder / "config";
   const auto game_config_path =

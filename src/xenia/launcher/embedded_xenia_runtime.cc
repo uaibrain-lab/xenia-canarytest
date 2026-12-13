@@ -1,12 +1,15 @@
 // Released under the BSD license - see LICENSE in the root.
 #include "xenia/launcher/embedded_xenia_runtime.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <exception>
 #include <future>
 #include <utility>
 #include "xenia/apu/xaudio2/xaudio2_audio_system.h"
+#include "xenia/config.h"
+#include "xenia/base/logging.h"
 #include "xenia/emulator.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
@@ -214,6 +217,9 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
     const auto cache = storage_root_ / "cache";
     std::filesystem::create_directories(content);
     std::filesystem::create_directories(cache);
+    config::ClearEmbeddedGameConfig();
+    logging_owned_ = InitializeEmbeddedLogging(storage_root_ / "log" / "xenia.log");
+    if (!logging_owned_) return {false, "Cannot initialize Xenia session log."};
     if (!window_.Open()) return {false, "Cannot open borrowed CoreWindow."};
     // InputSystem::Setup does not initialize individual drivers. Prepare the
     // real driver before creating the guest and fail instead of using nop HID.
@@ -462,6 +468,11 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
     frame_limit_overridden_ = false;
   }
   drain();
+  config::ClearEmbeddedGameConfig();
+  if (logging_owned_) {
+    ShutdownLogging();
+    logging_owned_ = false;
+  }
 }
 
 }  // namespace xe::launcher
@@ -470,6 +481,11 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
 // the module boundary. The host must invoke every operation on its UI thread,
 // keep the module loaded and relinquish its swap chain before launching.
 // A failed release leaves the handle alive; never resume host presentation.
+namespace {
+// Global guest subsystems are process-wide. Hold the lease even after a
+// failed release; a second session must never overwrite a live kernel.
+std::atomic<bool> embedded_session_live{false};
+}
 extern "C" {
 __declspec(dllexport) uint32_t uaibrain_xenia_core_abi_v1() noexcept {
   return 1;
@@ -480,10 +496,13 @@ __declspec(dllexport) void* uaibrain_xenia_core_create_v1(
     const wchar_t* storage_root) noexcept {
   if (!core_window || !width || !height || !storage_root || !*storage_root)
     return nullptr;
+  bool expected = false;
+  if (!embedded_session_live.compare_exchange_strong(expected, true)) return nullptr;
   try {
     return new xe::launcher::EmbeddedXeniaRuntime(
         core_window, width, height, std::filesystem::path(storage_root));
   } catch (...) {
+    embedded_session_live.store(false);
     return nullptr;
   }
 }
@@ -603,6 +622,7 @@ __declspec(dllexport) int uaibrain_xenia_core_release_v1(
     auto* runtime = static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle);
     if (!runtime->Shutdown()) return 0;
     delete runtime;
+    embedded_session_live.store(false);
     return 1;
   } catch (...) {
     return 0;

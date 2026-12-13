@@ -469,8 +469,28 @@ void InitializeLogging(const std::string_view app_name) {
 #endif  // XE_PLATFORM_ANDROID
 }
 
+bool InitializeEmbeddedLogging(const std::filesystem::path& path) {
+  if (logger_ || !path.is_absolute()) return false;
+  xe::filesystem::CreateParentFolder(path);
+  auto* file = xe::filesystem::OpenFile(path, "wt");
+  if (!file) return false;
+  auto sink = std::make_unique<FileLogSink>(file, true);
+  auto* mem = memory::AlignedAlloc<Logger>(0x10);
+  if (!mem) return false;
+  try {
+    logger_ = new (mem) Logger("xenia-embedded");
+    logger_->AddLogSink(std::move(sink));
+  } catch (...) {
+    if (logger_) ShutdownLogging();
+    else memory::AlignedFree(mem);
+    throw;
+  }
+  return true;
+}
+
 void ShutdownLogging() {
   Logger* logger = logger_;
+  if (!logger) return;
   logger_ = nullptr;
 
   logger->~Logger();

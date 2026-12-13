@@ -12,6 +12,7 @@
 
 #include <cstdarg>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #include "third_party/fmt/include/fmt/format.h"
@@ -74,6 +75,8 @@ class DebugPrintLogSink final : public LogSink {
 // Initializes the logging system and any outputs requested.
 // Must be called on startup.
 void InitializeLogging(const std::string_view app_name);
+// Embedded sessions use a writable LocalState log, never the install folder.
+bool InitializeEmbeddedLogging(const std::filesystem::path& path);
 void ShutdownLogging();
 void FlushLog();
 

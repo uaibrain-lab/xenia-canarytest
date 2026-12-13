@@ -25,6 +25,9 @@ toml::parse_result ParseFile(const std::filesystem::path& filename);
 namespace config {
 void SetupConfig(const std::filesystem::path& config_folder);
 void LoadGameConfig(const std::string_view title_id);
+// Explicit root and isolated game layer for the embedded host.
+void LoadEmbeddedGameConfig(const std::filesystem::path& root, std::string_view title_id);
+void ClearEmbeddedGameConfig();
 void SaveConfig();
 }  // namespace config
 

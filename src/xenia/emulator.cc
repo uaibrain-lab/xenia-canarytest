@@ -1831,7 +1831,8 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
     // Load the per-game configuration file and make sure updates are handled
     // by the callbacks.
     if (!run_ui([this, &title_id]() {
-          config::LoadGameConfig(title_id);
+          if (embedded_host_) config::LoadEmbeddedGameConfig(storage_root_, title_id);
+          else config::LoadGameConfig(title_id);
           assert_true(game_config_load_callback_loop_next_index_ == SIZE_MAX);
           game_config_load_callback_loop_next_index_ = 0;
           try {
