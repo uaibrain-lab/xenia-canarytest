@@ -10,7 +10,6 @@
 #include "xenia/base/assert.h"
 #include "xenia/base/platform_win.h"
 #include "xenia/base/string.h"
-#include "xenia/base/platform_win.h"
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/window_win.h"

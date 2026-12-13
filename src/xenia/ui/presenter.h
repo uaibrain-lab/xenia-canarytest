@@ -39,6 +39,9 @@
 // Must be included before DXGI for things like NOMINMAX, and also needed for
 // Windows handle types.
 #include "xenia/base/platform_win.h"
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#define XE_DESKTOP_MONITOR_TICKS 1
+#endif
 
 #include "xenia/ui/dxgi_include_win.h"
 
@@ -1029,8 +1032,7 @@ class Presenter {
   // presentation requests to prevent adding arbitrary amounts of latency to it.
   // On Windows, the ticks are the vertical blanking intervals of the display.
   // Elsewhere, a timer is used.
-#if XE_PLATFORM_WIN32
-#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   static Microsoft::WRL::ComPtr<IDXGIOutput> GetDXGIOutputForMonitor(
       IDXGIFactory1* factory, HMONITOR monitor);
   bool AreDXGIUITicksWaitable(
@@ -1084,8 +1086,7 @@ class Presenter {
 
   // Accessible only from the UI thread.
   std::chrono::steady_clock::time_point ui_tick_next_time_;
-#endif  // desktop
-#endif  // XE_PLATFORM
+#endif  // desktop monitor ticks
 };
 
 }  // namespace ui

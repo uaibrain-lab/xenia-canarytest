@@ -1092,6 +1092,7 @@ uint32_t Processor::StepToGuestSafePoint(uint32_t thread_id, bool ignore_host) {
     return 0;
   }
   auto thread_info = QueryThreadDebugInfo(thread_id);
+  if (!thread_info || !thread_info->thread || !stack_walker_) return 0;
   auto thread = thread_info->thread;
 
   // Now the fun part begins: Registers are only guaranteed to be synchronized
@@ -1124,7 +1125,10 @@ uint32_t Processor::StepToGuestSafePoint(uint32_t thread_id, bool ignore_host) {
   if (first_frame.type == cpu::StackFrame::Type::kGuest) {
     auto& frame = first_frame;
     if (!frame.guest_pc) {
-      // Lame. The guest->host thunk is a "guest" function.
+      // The guest->host thunk is a "guest" function. Never read beyond
+      // a truncated native stack or treat a host frame as a guest PC.
+      if (count < 2 || cpu_frames[1].type != cpu::StackFrame::Type::kGuest ||
+          !cpu_frames[1].guest_pc) return 0;
       frame = cpu_frames[1];
     }
 
