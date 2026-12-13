@@ -424,7 +424,8 @@ class XThread : public XObject, public cpu::Thread {
   // True if the thread is created by the guest app.
   bool is_guest_thread() const { return guest_thread_; }
   bool main_thread() const { return main_thread_; }
-  bool is_running() const { return running_; }
+  bool is_running() const { return running_.load(std::memory_order_acquire); }
+  bool has_started_native() const { return started_native_.load(std::memory_order_acquire); }
 
   uint32_t thread_id() const { return thread_id_; }
   uint32_t last_error();
@@ -534,7 +535,8 @@ class XThread : public XObject, public cpu::Thread {
   uint32_t stack_limit_ = 0;       // Low address
   bool guest_thread_ = false;
   bool main_thread_ = false;  // Entry-point thread
-  bool running_ = false;
+  std::atomic<bool> running_{false};
+  std::atomic<bool> started_native_{false};
 
   int32_t priority_ = 0;       // current effective priority (may be decayed)
   int32_t base_priority_ = 0;  // priority floor — decay never goes below this

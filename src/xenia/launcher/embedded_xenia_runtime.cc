@@ -444,7 +444,12 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
   drain();
   backend_.reset();
   input_driver_ = nullptr;
-  emulator_.reset();
+  // Some subsystem shutdown paths synchronously marshal presenter cleanup
+  // back to the UI thread. Join the destructor while servicing that queue.
+  if (emulator_) RunWithUIPump(context_, [this]() {
+    emulator_.reset();
+    return true;
+  }, false);
   host_paused_ = false;
   if (boot_graphics_overridden_) {
     if (auto* c = EmbeddedGraphicsCvar<bool>("vsync")) c->ClearCommandLineValue();

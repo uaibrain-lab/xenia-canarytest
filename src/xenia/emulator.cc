@@ -192,6 +192,11 @@ Emulator::~Emulator() {
   audio_system_.reset();
   audio_media_player_.reset();
 
+  // XThread destructors unregister from the live kernel and processor.
+  // Do not retain guest thread references past those objects' lifetime.
+  embedded_paused_threads_.clear();
+  main_thread_.reset();
+  plugin_loader_thread_.reset();
   kernel_state_.reset();
   file_system_.reset();
 
