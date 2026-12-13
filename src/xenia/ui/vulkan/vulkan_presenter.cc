@@ -622,6 +622,9 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
       } break;
 #endif
 #endif
+      case Surface::kTypeIndex_WinCoreWindow:
+        // This runtime presents CoreWindow through D3D12, not HWND Vulkan.
+        return SurfacePaintConnectResult::kFailureSurfaceUnusable;
       default:
         assert_unhandled_case(surface_type);
         XELOGE(
