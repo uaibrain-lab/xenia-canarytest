@@ -11,6 +11,7 @@
 #include "xenia/config.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
+#include "xenia/apu/audio_system.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
@@ -428,6 +429,11 @@ bool EmbeddedXeniaRuntime::Shutdown() {
     if (state == Emulator::TitleThreadState::kRunning ||
         state == Emulator::TitleThreadState::kWaitFailed)
       return false;
+    if (auto* audio = emulator_->audio_system()) {
+      if (!RunWithUIPump(context_, [audio]() {
+            return audio->QuiesceEmbeddedWorkers();
+          }, false)) return false;
+    }
     if (auto* graphics = emulator_->graphics_system()) {
       // Also cover a partial boot that initialized graphics before title_id.
       if (!RunWithUIPump(context_, [graphics]() {

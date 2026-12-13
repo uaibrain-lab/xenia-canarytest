@@ -46,7 +46,6 @@ AudioSystem::AudioSystem(cpu::Processor* processor)
     : memory_(processor->memory()),
       processor_(processor),
       worker_running_(false) {
-  std::memset(clients_, 0, sizeof(clients_));
 
   for (size_t i = 0; i < kMaximumClientCount; ++i) {
     client_semaphores_[i] =
@@ -209,8 +208,23 @@ int AudioSystem::FindFreeClient() {
 
 void AudioSystem::Initialize() {}
 
+bool AudioSystem::QuiesceEmbeddedWorkers() {
+  worker_running_.store(false);
+  paused_.store(false);
+  resume_event_->Set();
+  pending_work_event_->Set();
+  if (worker_thread_) {
+    if (!worker_thread_->thread() || xe::threading::Wait(worker_thread_->thread(), false,
+        std::chrono::seconds(5)) != xe::threading::WaitResult::kSuccess) return false;
+    worker_thread_.reset();
+  }
+  return !xma_decoder_ || xma_decoder_->QuiesceEmbeddedWorker();
+}
+
 void AudioSystem::Shutdown() {
   worker_running_ = false;
+  paused_ = false;
+  resume_event_->Set();
   pending_work_event_->Set();
   if (worker_thread_) {
     worker_thread_->Wait(0, 0, 0, nullptr);
@@ -241,8 +255,9 @@ X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg,
                                      size_t* out_index) {
   auto global_lock = global_critical_region_.Acquire();
 
+  if (!worker_running_) return X_STATUS_UNSUCCESSFUL;
   auto index = FindFreeClient();
-  assert_true(index >= 0);
+  if (index < 0) return X_STATUS_NO_MEMORY;
 
   auto client_semaphore = client_semaphores_[index].get();
   auto ret = client_semaphore->Release(kMaximumQueuedFrames, nullptr);

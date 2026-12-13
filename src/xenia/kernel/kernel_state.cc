@@ -16,6 +16,7 @@
 #include "xenia/base/byte_stream.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
+#include "xenia/apu/audio_system.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/user_module.h"
@@ -1024,6 +1025,8 @@ void KernelState::TerminateTitle() {
     if (auto* graphics = emulator_->graphics_system(); graphics &&
         !graphics->QuiesceEmbeddedWorkers())
       throw std::runtime_error("Embedded GPU workers did not quiesce");
+    if (auto* audio = emulator_->audio_system(); audio && !audio->QuiesceEmbeddedWorkers())
+      throw std::runtime_error("Embedded audio workers did not quiesce");
     global_lock.lock();
     // Join deferred guest callbacks before purging their kernel objects.
     dispatch_thread_running_ = false;

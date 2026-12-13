@@ -35,6 +35,7 @@ class XmaDecoder {
 
   X_STATUS Setup(kernel::KernelState* kernel_state);
   void Shutdown();
+  bool QuiesceEmbeddedWorker();
 
   uint32_t context_array_ptr() const {
     return register_file_[XmaRegister::ContextArrayAddress];
@@ -70,6 +71,7 @@ class XmaDecoder {
   Memory* memory_ = nullptr;
   cpu::Processor* processor_ = nullptr;
 
+  bool dedicated_worker_ = false;
   std::atomic<bool> worker_running_ = {false};
   kernel::object_ref<kernel::XHostThread> worker_thread_;
   std::unique_ptr<xe::threading::Event> work_event_ = nullptr;

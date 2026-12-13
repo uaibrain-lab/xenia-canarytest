@@ -170,6 +170,7 @@ X_STATUS XmaDecoder::Setup(kernel::KernelState* kernel_state) {
   register_file_[XmaRegister::NextContextIndex] = 1;
   context_bitmap_.Resize(kContextCount);
 
+  dedicated_worker_ = cvars::use_dedicated_xma_thread;
   worker_running_ = true;
   work_event_ = xe::threading::Event::CreateAutoResetEvent(false);
   assert_not_null(work_event_);
@@ -177,7 +178,7 @@ X_STATUS XmaDecoder::Setup(kernel::KernelState* kernel_state) {
       kernel::object_ref<kernel::XHostThread>(new kernel::XHostThread(
           kernel_state, 128 * 1024, 0,
           [this]() {
-            if (cvars::use_dedicated_xma_thread) {
+            if (dedicated_worker_) {
               WorkerThreadMain();
             }
             return 0;
@@ -214,6 +215,18 @@ void XmaDecoder::WorkerThreadMain() {
     }
     xe::threading::Wait(work_event_.get(), false);
   }
+}
+
+bool XmaDecoder::QuiesceEmbeddedWorker() {
+  worker_running_.store(false);
+  if (paused_) Resume();
+  if (work_event_) work_event_->Set();
+  if (worker_thread_) {
+    if (!worker_thread_->thread() || xe::threading::Wait(worker_thread_->thread(), false,
+        std::chrono::seconds(5)) != xe::threading::WaitResult::kSuccess) return false;
+    worker_thread_.reset();
+  }
+  return true;
 }
 
 void XmaDecoder::Shutdown() {
@@ -408,7 +421,8 @@ void XmaDecoder::Pause() {
     return;
   }
   paused_ = true;
-
+  if (!dedicated_worker_ || !worker_running_) return;
+  if (work_event_) work_event_->Set();
   pause_fence_.Wait();
 }
 
@@ -418,7 +432,7 @@ void XmaDecoder::Resume() {
   }
   paused_ = false;
 
-  resume_fence_.Signal();
+  if (dedicated_worker_) resume_fence_.Signal();
 }
 
 }  // namespace apu

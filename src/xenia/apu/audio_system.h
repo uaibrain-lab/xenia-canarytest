@@ -43,6 +43,7 @@ class AudioSystem {
 
   virtual X_STATUS Setup(kernel::KernelState* kernel_state);
   virtual void Shutdown();
+  bool QuiesceEmbeddedWorkers();
 
   X_STATUS RegisterClient(uint32_t callback, uint32_t callback_arg,
                           size_t* out_index);
@@ -92,7 +93,7 @@ class AudioSystem {
     uint32_t wrapped_callback_arg;
     bool in_use;
     std::mutex lock;
-  } clients_[kMaximumClientCount];
+  } clients_[kMaximumClientCount]{};
 
   int FindFreeClient();
 
@@ -101,7 +102,7 @@ class AudioSystem {
   // Event is always there in case we have no clients.
   std::unique_ptr<xe::threading::Event> pending_work_event_;
 
-  bool paused_ = false;
+  std::atomic<bool> paused_{false};
   threading::Fence pause_fence_;
   std::unique_ptr<threading::Event> resume_event_;
 };
