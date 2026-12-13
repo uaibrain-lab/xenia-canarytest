@@ -60,7 +60,10 @@ bool D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
 }
 
 D3D12GPUCompletionTimeline::~D3D12GPUCompletionTimeline() {
-  fence_->SetEventOnCompletion(GetUpcomingSubmission() - 1, nullptr);
+  // A removed device returns UINT64_MAX; its pending submissions were
+  // abandoned, not completed. Never wait on its dead fence again.
+  if (fence_->GetCompletedValue() != UINT64_MAX)
+    fence_->SetEventOnCompletion(GetUpcomingSubmission() - 1, nullptr);
 }
 
 void D3D12GPUCompletionTimeline::UpdateCompletedSubmission() {
@@ -74,7 +77,8 @@ void D3D12GPUCompletionTimeline::UpdateCompletedSubmission() {
 
 void D3D12GPUCompletionTimeline::AwaitSubmissionImpl(
     const uint64_t awaited_submission) {
-  fence_->SetEventOnCompletion(awaited_submission, nullptr);
+  if (fence_->GetCompletedValue() != UINT64_MAX)
+    fence_->SetEventOnCompletion(awaited_submission, nullptr);
 }
 
 HRESULT D3D12GPUCompletionTimeline::SignalAndAdvance(

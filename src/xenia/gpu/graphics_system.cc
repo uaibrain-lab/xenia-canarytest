@@ -369,6 +369,13 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread(
     return;
   }
 
+  if (kernel_state_ && kernel_state_->EmbeddedWaitCancellationEnabled()) {
+    // Do not save global config, exit the process or destroy a presenter from
+    // this callback. The UI owner will stop the guest and join native workers.
+    embedded_gpu_lost_.store(true);
+    XELOGE("Embedded graphics device lost; returning failure to launcher");
+    return;
+  }
   config::SaveConfig();
 
   xe::FatalError("Graphics device lost (probably due to an internal error)");

@@ -293,7 +293,13 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   if (!context_.IsInUIThread()) return XeniaBackend::SessionState::kFailed;
   context_.Pump();
   if (!backend_) return XeniaBackend::SessionState::kIdle;
+  if (emulator_ && emulator_->graphics_system() &&
+      emulator_->graphics_system()->embedded_gpu_lost())
+    return XeniaBackend::SessionState::kFailed;
   window_.Tick(width, height, focused);
+  if (emulator_ && emulator_->graphics_system() &&
+      emulator_->graphics_system()->embedded_gpu_lost())
+    return XeniaBackend::SessionState::kFailed;
   if (emulator_ && emulator_->kernel_state() &&
       emulator_->kernel_state()->embedded_exit_requested())
     return XeniaBackend::SessionState::kStopped;
@@ -431,9 +437,14 @@ bool EmbeddedXeniaRuntime::Shutdown() {
       if (auto* provider = graphics->provider()) {
         // This runtime creates only the D3D12 graphics provider.
         auto* d3d12 = static_cast<ui::d3d12::D3D12Provider*>(provider);
-        if (!ui::d3d12::D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
+        // A confirmed removed device has abandoned its submissions. It is
+        // not a successful fence completion, but no longer executes work.
+        // A live device with a timeout must still retain ownership.
+        if (SUCCEEDED(d3d12->GetDevice()->GetDeviceRemovedReason()) &&
+            !ui::d3d12::D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
                 d3d12->GetDevice(), d3d12->GetDirectQueue(),
-                std::chrono::milliseconds(2000))) return false;
+                std::chrono::milliseconds(2000)) &&
+            SUCCEEDED(d3d12->GetDevice()->GetDeviceRemovedReason())) return false;
       }
     }
   }

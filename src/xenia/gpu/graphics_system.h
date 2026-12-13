@@ -58,6 +58,7 @@ class GraphicsSystem {
   // May be called from any thread any number of times, even during recovery
   // from a device loss.
   void OnHostGpuLossFromAnyThread(bool is_responsible);
+  bool embedded_gpu_lost() const { return embedded_gpu_lost_.load(); }
 
   RegisterFile* register_file() { return register_file_; }
   CommandProcessor* command_processor() const {
@@ -172,6 +173,7 @@ class GraphicsSystem {
   std::unique_ptr<ui::Presenter> presenter_;
 
   std::atomic_flag host_gpu_loss_reported_;
+  std::atomic<bool> embedded_gpu_lost_{false};
 };
 
 }  // namespace gpu
