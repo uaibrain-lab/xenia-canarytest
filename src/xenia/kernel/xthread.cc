@@ -1038,6 +1038,28 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
   }
 
   timeout_ms = Clock::ScaleGuestDurationMillis(timeout_ms);
+  if (kernel_state()->EmbeddedWaitCancellationEnabled()) {
+    if (kernel_state()->embedded_stop_requested()) return X_STATUS_UNSUCCESSFUL;
+    if (timeout_ms) {
+      const auto start = std::chrono::steady_clock::now();
+      const auto timeout = std::chrono::milliseconds(timeout_ms);
+      auto remaining = timeout;
+      for (;;) {
+        const auto slice = std::min(remaining, std::chrono::milliseconds(50));
+        if (alertable) {
+          if (xe::threading::AlertableSleep(slice) == xe::threading::SleepResult::kAlerted)
+            return X_STATUS_USER_APC;
+        } else {
+          xe::threading::Sleep(slice);
+        }
+        if (kernel_state()->embedded_stop_requested()) return X_STATUS_UNSUCCESSFUL;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start);
+        if (elapsed >= timeout || remaining <= slice) return X_STATUS_SUCCESS;
+        remaining = timeout - elapsed;
+      }
+    }
+  }
   if (alertable) {
     auto result =
         xe::threading::AlertableSleep(std::chrono::milliseconds(timeout_ms));

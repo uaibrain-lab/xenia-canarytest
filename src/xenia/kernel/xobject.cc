@@ -26,6 +26,38 @@
 
 namespace xe {
 namespace kernel {
+namespace {
+using xe::threading::WaitResult;
+using Millis = std::chrono::milliseconds;
+WaitResult ResultKind(WaitResult r) { return r; }
+WaitResult ResultKind(const std::pair<WaitResult, size_t>& r) { return r.first; }
+
+// Preserve successful/abandoned acquisition and APC delivery, and count the
+// original timeout across slices. Only a dying embedded title sees cancellation.
+template <typename Wait>
+auto WaitForEmbeddedStop(KernelState* kernel, Millis timeout, bool& cancelled,
+                         Wait&& wait) {
+  if (!kernel || !kernel->EmbeddedWaitCancellationEnabled())
+    return wait(timeout);
+  const auto started = std::chrono::steady_clock::now();
+  auto remaining = timeout;
+  for (;;) {
+    const auto slice = std::min(remaining, Millis(50));
+    auto result = wait(slice);
+    if (ResultKind(result) != WaitResult::kTimeout) return result;
+    if (kernel->embedded_stop_requested()) {
+      cancelled = true;
+      return result;
+    }
+    if (timeout != Millis::max()) {
+      auto elapsed = std::chrono::duration_cast<Millis>(
+          std::chrono::steady_clock::now() - started);
+      if (elapsed >= timeout || timeout <= slice) return result;
+      remaining = timeout - elapsed;
+    }
+  }
+}
+}  // namespace
 
 XObject::XObject(Type type)
     : kernel_state_(nullptr), pointer_ref_count_(1), type_(type) {
@@ -253,6 +285,7 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
   // A wait on a signalled object is satisfied before user APCs are delivered,
   // while an alertable host wait delivers them first, so check the object
   // without alerting before waiting alertably.
+  bool cancelled = false;
   auto result = xe::threading::WaitResult::kTimeout;
 
   if (alertable) {
@@ -262,9 +295,10 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
 
   if (result != xe::threading::WaitResult::kSuccess &&
       result != xe::threading::WaitResult::kAbandoned) {
-    result =
-        xe::threading::Wait(wait_handle, alertable ? true : false, timeout_ms);
+    result = WaitForEmbeddedStop(kernel_state_, timeout_ms, cancelled,
+        [&](Millis slice) { return xe::threading::Wait(wait_handle, alertable != 0, slice); });
   }
+  if (cancelled) return X_STATUS_UNSUCCESSFUL;
 
   switch (result) {
     case xe::threading::WaitResult::kSuccess:
@@ -304,6 +338,7 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object,
   // delivered. Signal and check without alerting first, then wait alertably
   // on the object alone.
   xe::threading::WaitResult result;
+  bool cancelled = false;
 
   if (alertable) {
     result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
@@ -311,14 +346,23 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object,
                                           std::chrono::milliseconds(0));
 
     if (result == xe::threading::WaitResult::kTimeout) {
-      result =
-          xe::threading::Wait(wait_object->GetWaitHandle(), true, timeout_ms);
+      result = WaitForEmbeddedStop(wait_object->kernel_state_, timeout_ms, cancelled,
+          [&](Millis slice) { return xe::threading::Wait(wait_object->GetWaitHandle(), true, slice); });
     }
   } else {
-    result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
-                                          wait_object->GetWaitHandle(), false,
-                                          timeout_ms);
+    bool first = true;
+    result = WaitForEmbeddedStop(wait_object->kernel_state_, timeout_ms, cancelled,
+        [&](Millis slice) {
+          if (first) {
+            first = false;
+            return xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
+                                               wait_object->GetWaitHandle(), false, slice);
+          }
+          // Never signal twice: subsequent slices only wait.
+          return xe::threading::Wait(wait_object->GetWaitHandle(), false, slice);
+        });
   }
+  if (cancelled) return X_STATUS_UNSUCCESSFUL;
 
   switch (result) {
     case xe::threading::WaitResult::kSuccess:
@@ -362,6 +406,8 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
                   : std::chrono::milliseconds::max();
 
   X_STATUS status;
+  bool cancelled = false;
+  auto* kernel = count ? objects[0]->kernel_state_ : nullptr;
   uint32_t boost_increment = 0;
   if (wait_type) {
     // As in Wait, check the objects without alerting before waiting
@@ -376,9 +422,10 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
 
     if (result.first != xe::threading::WaitResult::kSuccess &&
         result.first != xe::threading::WaitResult::kAbandoned) {
-      result = xe::threading::WaitAny(wait_handles, count,
-                                      alertable ? true : false, timeout_ms);
+      result = WaitForEmbeddedStop(kernel, timeout_ms, cancelled,
+          [&](Millis slice) { return xe::threading::WaitAny(wait_handles, count, alertable != 0, slice); });
     }
+    if (cancelled) return X_STATUS_UNSUCCESSFUL;
 
     switch (result.first) {
       case xe::threading::WaitResult::kSuccess:
@@ -412,9 +459,10 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
 
     if (result != xe::threading::WaitResult::kSuccess &&
         result != xe::threading::WaitResult::kAbandoned) {
-      result = xe::threading::WaitAll(wait_handles, count,
-                                      alertable ? true : false, timeout_ms);
+      result = WaitForEmbeddedStop(kernel, timeout_ms, cancelled,
+          [&](Millis slice) { return xe::threading::WaitAll(wait_handles, count, alertable != 0, slice); });
     }
+    if (cancelled) return X_STATUS_UNSUCCESSFUL;
 
     switch (result) {
       case xe::threading::WaitResult::kSuccess:

@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_KERNEL_STATE_H_
 #define XENIA_KERNEL_KERNEL_STATE_H_
 
+#include <atomic>
 #include <bitset>
 #include <condition_variable>
 #include <functional>
@@ -274,6 +275,10 @@ class KernelState {
   // Terminates a title: Unloads all modules, and kills all guest threads.
   // This DOES NOT RETURN if called from a guest thread!
   void TerminateTitle();
+  bool EmbeddedWaitCancellationEnabled() const;
+  bool embedded_stop_requested() const {
+    return embedded_stop_requested_.load(std::memory_order_acquire);
+  }
 
   void RegisterThread(XThread* thread);
   void UnregisterThread(XThread* thread);
@@ -401,6 +406,7 @@ class KernelState {
   std::vector<TerminateNotification> terminate_notifications_;
   uint32_t kernel_guest_globals_ = 0;
 
+  std::atomic<bool> embedded_stop_requested_{false};
   std::atomic<bool> dispatch_thread_running_;
   object_ref<XHostThread> dispatch_thread_;
   // The queued DPCs and the KPCRs they wait for, in the order they were queued.

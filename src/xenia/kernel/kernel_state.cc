@@ -929,6 +929,10 @@ void KernelState::InitXmpVolumePatch() {
   xmp_volume_patch_ = XmpVolumePatch::CreateForTitle(title_id(), this);
 }
 
+bool KernelState::EmbeddedWaitCancellationEnabled() const {
+  return emulator_ && emulator_->embedded_host();
+}
+
 void KernelState::TerminateTitle() {
   XELOGD("KernelState::TerminateTitle");
   xmp_volume_patch_.reset();
@@ -952,6 +956,9 @@ void KernelState::TerminateTitle() {
   // thread exits or registers another thread. Never retain a map iterator
   // or an unowned XThread across that boundary.
   if (emulator_->embedded_host() && !XThread::IsInThread()) {
+    // Publish cancellation before sampling native guest threads. Kernel waits
+    // can now return through their normal C++ cleanup paths.
+    embedded_stop_requested_.store(true, std::memory_order_release);
     for (;;) {
       const auto it = std::find_if(threads_by_id_.begin(), threads_by_id_.end(),
           [](const auto& entry) { return entry.second->is_guest_thread(); });
