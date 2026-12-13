@@ -289,7 +289,7 @@ dword_result_t XamGetCachedTitleName_entry(dword_t title_id,
       if (title) {
         xe::string_util::copy_and_swap_truncating(
             title_name_ptr, title->title_name, title->title_name.size() + 1);
-        *title_name_length_ptr = title->title_name.size() + 1;
+        *title_name_length_ptr = static_cast<uint32_t>(title->title_name.size() + 1);
         return X_ERROR_SUCCESS;
       }
     }
@@ -301,7 +301,7 @@ dword_result_t XamGetCachedTitleName_entry(dword_t title_id,
   xe::string_util::copy_and_swap_truncating(title_name_ptr, title_name,
                                             title_name.size() + 1);
 
-  *title_name_length_ptr = title_name.size() + 1;
+  *title_name_length_ptr = static_cast<uint32_t>(title_name.size() + 1);
 
   return X_ERROR_SUCCESS;
 }

@@ -2,6 +2,7 @@
 #include "xenia/launcher/embedded_xenia_runtime.h"
 
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <future>
 #include <utility>
@@ -13,6 +14,8 @@
 #include "xenia/hid/input_driver.h"
 #include "xenia/hid/xinput/xinput_hid.h"
 #include "xenia/launcher/game_upload_contract.h"
+#include "xenia/ui/graphics_provider.h"
+#include "xenia/ui/immediate_drawer.h"
 
 namespace xe::launcher {
 namespace {
@@ -49,6 +52,68 @@ cvar::ConfigVar<uint64_t>* FrameLimitCvar() {
 }
 
 }  // namespace
+
+// The host renders its own shared menu into CPU RGBA. This adapter uploads
+// and draws it through the guest's existing presenter on its UI thread.
+class EmbeddedMenuOverlay final : public ui::UIDrawer {
+ public:
+  EmbeddedMenuOverlay(ui::Presenter& presenter, ui::GraphicsProvider& provider)
+      : presenter_(presenter), drawer_(provider.CreateImmediateDrawer()) {
+    if (drawer_) drawer_->SetPresenter(&presenter_);
+  }
+  ~EmbeddedMenuOverlay() {
+    if (registered_) presenter_.RemoveUIDrawerFromUIThread(this);
+    if (drawer_) drawer_->SetPresenter(nullptr);
+    texture_.reset();
+  }
+
+  bool Set(const uint8_t* rgba, uint32_t width, uint32_t height) {
+    if (!drawer_) return false;
+    if (texture_ && texture_->width == width && texture_->height == height) {
+      if (!drawer_->UpdateTexture(texture_.get(), 0, 0, width, height,
+                                  rgba, size_t(width) * 4)) return false;
+    } else {
+      auto texture = drawer_->CreateTexture(width, height,
+          ui::ImmediateTextureFilter::kLinear, false, rgba);
+      if (!texture) return false;
+      texture_ = std::move(texture);
+    }
+    if (!registered_) {
+      presenter_.AddUIDrawerFromUIThread(this, 1000);
+      registered_ = true;
+    }
+    presenter_.RequestUIPaintFromUIThread();
+    return true;
+  }
+
+  void Draw(ui::UIDrawContext& context) override {
+    if (!texture_) return;
+    // Normalized coordinates stretch the menu to the actual current surface.
+    const ui::ImmediateVertex vertices[] = {
+        {0, 0, 0, 0, UINT32_MAX}, {1, 0, 1, 0, UINT32_MAX},
+        {1, 1, 1, 1, UINT32_MAX}, {0, 1, 0, 1, UINT32_MAX}};
+    const uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+    ui::ImmediateDrawBatch batch;
+    batch.vertices = vertices;
+    batch.vertex_count = 4;
+    batch.indices = indices;
+    batch.index_count = 6;
+    ui::ImmediateDraw draw;
+    draw.count = 6;
+    draw.texture = texture_.get();
+    drawer_->Begin(context, 1.0f, 1.0f);
+    drawer_->BeginDrawBatch(batch);
+    drawer_->Draw(draw);
+    drawer_->EndDrawBatch();
+    drawer_->End();
+  }
+
+ private:
+  ui::Presenter& presenter_;
+  std::unique_ptr<ui::ImmediateDrawer> drawer_;
+  std::unique_ptr<ui::ImmediateTexture> texture_;
+  bool registered_ = false;
+};
 
 EmbeddedXeniaRuntime::EmbeddedXeniaRuntime(
     IUnknown* core_window, uint32_t width, uint32_t height,
@@ -186,11 +251,57 @@ bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
   });
 }
 
+bool EmbeddedXeniaRuntime::SetMenuImage(const uint8_t* rgba, uint32_t width,
+                                         uint32_t height) {
+  if (!context_.IsInUIThread() || released_) return false;
+  if (!rgba && !width && !height) {
+    menu_overlay_.reset();
+    menu_backdrop_ = {};
+    return true;
+  }
+  if (!rgba || !width || !height || width > 4096 || height > 4096 ||
+      !emulator_ || !emulator_->is_paused() || !emulator_->graphics_system())
+    return false;
+  auto* graphics = emulator_->graphics_system();
+  if (!graphics->presenter() || !graphics->provider()) return false;
+  if (!menu_overlay_) menu_overlay_ = std::make_unique<EmbeddedMenuOverlay>(
+      *graphics->presenter(), *graphics->provider());
+  return menu_overlay_->Set(rgba, width, height);
+}
+
+bool EmbeddedXeniaRuntime::CaptureMenuBackdrop(uint8_t* rgba, size_t capacity,
+                                               uint32_t* width, uint32_t* height) {
+  if (!context_.IsInUIThread() || released_ || !width || !height ||
+      !emulator_ || !emulator_->is_paused() || !emulator_->graphics_system())
+    return false;
+  auto* presenter = emulator_->graphics_system()->presenter();
+  if (!presenter) return false;
+  if (!rgba) {
+    menu_backdrop_ = {};
+    if (!presenter->CaptureGuestOutput(menu_backdrop_)) return false;
+  }
+  const auto& image = menu_backdrop_;
+  *width = image.width;
+  *height = image.height;
+  if (!image.width || !image.height || image.width > 4096 || image.height > 4096)
+    return false;
+  const size_t row = size_t(image.width) * 4;
+  if (image.stride < row || image.data.size() < image.stride * (image.height - 1) + row)
+    return false;
+  if (!rgba) return true;
+  if (capacity < row * image.height) return false;
+  for (uint32_t y = 0; y < image.height; ++y)
+    std::memcpy(rgba + row * y, image.data.data() + image.stride * y, row);
+  return true;
+}
+
 bool EmbeddedXeniaRuntime::Shutdown() {
   if (!context_.IsInUIThread()) return false;
   // The C ABI calls Shutdown before delete; the destructor must not drain
   // callbacks a second time after the guest and its window were released.
   if (released_) return true;
+  menu_overlay_.reset();
+  menu_backdrop_ = {};
   if (emulator_) {
     // GPU/audio workers must be awake before kernel safe-point processing
     // and destructor joins. A host-owned pause is ours to balance.
@@ -323,6 +434,27 @@ __declspec(dllexport) int uaibrain_xenia_core_set_paused_v1(
   } catch (...) {
     return 0;
   }
+}
+
+// Host pixels are copied into an upload buffer before return. Null + zero
+// dimensions removes the menu without releasing the guest's swap chain.
+__declspec(dllexport) int uaibrain_xenia_core_set_menu_image_v1(
+    void* handle, const uint8_t* rgba, uint32_t width, uint32_t height) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetMenuImage(rgba, width, height) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+
+__declspec(dllexport) int uaibrain_xenia_core_capture_menu_backdrop_v1(
+    void* handle, uint8_t* rgba, size_t capacity,
+    uint32_t* width, uint32_t* height) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->CaptureMenuBackdrop(rgba, capacity, width, height) ? 1 : 0;
+  } catch (...) { return 0; }
 }
 
 // Stable C ABI values: 0 idle, 1 running, 2 stopped, -1 failed.

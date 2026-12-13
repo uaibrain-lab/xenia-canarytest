@@ -52,7 +52,7 @@ uint32_t NUIController::NuiHudCheck(uint64_t tracking_id) {
     return X_ERROR_ACCESS_DENIED;
   }
   if (tracking_id) {
-    SetEngagedTrackingId(tracking_id);
+    SetEngagedTrackingId(static_cast<uint32_t>(tracking_id));
   };
   return X_ERROR_SUCCESS;
 };

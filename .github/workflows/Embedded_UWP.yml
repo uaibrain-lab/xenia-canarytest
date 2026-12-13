@@ -91,7 +91,7 @@ jobs:
           if (!$dumpbin) { throw "dumpbin unavailable" }
           $exports = & $dumpbin.FullName /exports $dll | Out-String
           if ($LASTEXITCODE -ne 0) { throw "dumpbin failed" }
-          foreach ($name in @("abi", "create", "boot", "tick", "release", "set_frame_limit", "set_paused")) {
+          foreach ($name in @("abi", "create", "boot", "tick", "release", "set_frame_limit", "set_paused", "set_menu_image", "capture_menu_backdrop")) {
             if ($exports -notmatch "uaibrain_xenia_core_${name}_v1") { throw "Missing export: $name" }
           }
           Copy-Item LICENSE build-embedded-uwp/embedded-xenia/Release/LICENSE

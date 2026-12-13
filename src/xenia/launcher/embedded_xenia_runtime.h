@@ -8,6 +8,8 @@
 
 namespace xe::launcher {
 
+class EmbeddedMenuOverlay;
+
 // UI-thread owned, one guest session. The host must relinquish its own
 // swap chain before Launch and resume presentation after Shutdown succeeds.
 // A new instance is required for every title.
@@ -24,6 +26,10 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   bool Shutdown();
   // Host focus pause; do not resume an independently paused/crashed guest.
   bool SetHostPaused(bool paused);
+  // UI-thread-only, packed RGBA supplied by the launcher. No second surface.
+  bool SetMenuImage(const uint8_t* rgba, uint32_t width, uint32_t height);
+  bool CaptureMenuBackdrop(uint8_t* rgba, size_t capacity,
+                           uint32_t* width, uint32_t* height);
   // Pre-boot only: 0 = engine default, 30 or 60 = guest frame pacing.
   bool SetFrameLimit(uint32_t fps);
 
@@ -34,6 +40,8 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   std::filesystem::path storage_root_;
   std::unique_ptr<Emulator> emulator_;
   std::unique_ptr<XeniaBackend> backend_;
+  std::unique_ptr<EmbeddedMenuOverlay> menu_overlay_;
+  ui::RawImage menu_backdrop_;
   bool frame_limit_overridden_ = false;
   bool host_paused_ = false;
   bool used_ = false;

@@ -148,6 +148,7 @@ Emulator::Emulator(const std::filesystem::path& command_line,
   }
 
 #if XE_PLATFORM_WIN32 == 1
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
   // An embedded host owns its own UI and process policy.
   // Standalone retains the original first-run notification.
   if (embedded_host) return;
@@ -171,6 +172,7 @@ Emulator::Emulator(const std::filesystem::path& command_line,
     SetPersistentEmulatorFlags(persistent_flags |
                                EmulatorFlagDisclaimerAcknowledged);
   }
+#endif  // desktop
 #endif
 }
 

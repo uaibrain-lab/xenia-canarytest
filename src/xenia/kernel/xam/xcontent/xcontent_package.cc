@@ -186,12 +186,14 @@ void ContentPackage::InitializePackageHeader(
   if (spa_info) {
     const auto icon = spa_info->title_icon();
     if (!icon.empty()) {
-      header_.content_metadata.title_thumbnail_size = icon.size();
+      header_.content_metadata.title_thumbnail_size = static_cast<uint32_t>(
+          std::min(icon.size(), xe::countof(header_.content_metadata.title_thumbnail)));
       memcpy(header_.content_metadata.title_thumbnail, icon.data(),
              std::min(icon.size(),
                       xe::countof(header_.content_metadata.title_thumbnail)));
 
-      header_.content_metadata.thumbnail_size = icon.size();
+      header_.content_metadata.thumbnail_size = static_cast<uint32_t>(
+          std::min(icon.size(), xe::countof(header_.content_metadata.thumbnail)));
       memcpy(header_.content_metadata.thumbnail, icon.data(),
              std::min(icon.size(),
                       xe::countof(header_.content_metadata.thumbnail)));
