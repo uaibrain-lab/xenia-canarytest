@@ -158,6 +158,29 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   return backend_->PollSession(false);
 }
 
+bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
+  if (!context_.IsInUIThread() || released_ || !backend_ || !emulator_)
+    return false;
+  if (backend_->PollSession(false) != XeniaBackend::SessionState::kRunning)
+    return false;
+  if (paused) {
+    if (host_paused_ || emulator_->is_paused()) return true;
+    // Pause waits for graphics/audio/guest threads. Service UI work while
+    // they quiesce, as in setup and termination.
+    return RunWithUIPump(context_, [this]() {
+      emulator_->Pause();
+      host_paused_ = emulator_->is_paused();
+      return host_paused_;
+    });
+  }
+  if (!host_paused_) return true;
+  return RunWithUIPump(context_, [this]() {
+    emulator_->Resume();
+    host_paused_ = emulator_->is_paused();
+    return !host_paused_;
+  });
+}
+
 bool EmbeddedXeniaRuntime::Shutdown() {
   if (!context_.IsInUIThread()) return false;
   // The C ABI calls Shutdown before delete; the destructor must not drain
@@ -209,6 +232,7 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
   drain();
   backend_.reset();
   emulator_.reset();
+  host_paused_ = false;
   if (frame_limit_overridden_) {
     if (auto* setting = FrameLimitCvar()) setting->ClearCommandLineValue();
     frame_limit_overridden_ = false;
@@ -262,6 +286,18 @@ __declspec(dllexport) int uaibrain_xenia_core_boot_v1(
     request.target_id = xe::launcher::kXeniaEmulatorId;
     request.path = std::filesystem::path(game_path);
     return runtime->Launch(request).started ? 1 : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// Additive ABI extension: pause/resume the actual guest, not just presentation.
+__declspec(dllexport) int uaibrain_xenia_core_set_paused_v1(
+    void* handle, int paused) noexcept {
+  if (!handle || (paused != 0 && paused != 1)) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+                   ->SetHostPaused(paused != 0) ? 1 : 0;
   } catch (...) {
     return 0;
   }
