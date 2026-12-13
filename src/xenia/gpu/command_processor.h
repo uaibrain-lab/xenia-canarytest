@@ -133,6 +133,9 @@ class CommandProcessor {
 
   virtual bool Initialize();
   virtual void Shutdown();
+  // Only used for final embedded teardown, not normal menu pauses.
+  void RequestEmbeddedStop();
+  bool JoinEmbeddedStop();
 
   void CallInThread(std::function<void()> fn);
 
@@ -602,6 +605,7 @@ class CommandProcessor {
   uint32_t trace_swap_count_ = 0;
 
   std::atomic<bool> worker_running_;
+  std::atomic<bool> embedded_stopping_{false};
   kernel::object_ref<kernel::XHostThread> worker_thread_;
 
   std::queue<std::function<void()>> pending_fns_;

@@ -2820,6 +2820,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     if (pipeline_cache_->IsPipelineCreationPendingByHandle(pipeline_handle) &&
         (memexport_used || draw_util::IsAsyncPipelineWaitNeededForDraw(regs))) {
       do {
+        if (embedded_stopping_.load()) return false;
         std::this_thread::sleep_for(std::chrono::microseconds(100));
       } while (
           pipeline_cache_->IsPipelineCreationPendingByHandle(pipeline_handle));

@@ -27,11 +27,12 @@ void COMMAND_PROCESSOR::ExecuteIndirectBuffer(uint32_t ptr,
         continue;
       } else {
         // Return up a level if we encounter a bad packet.
+        if (embedded_stopping_.load()) break;
         XELOGE("**** INDIRECT RINGBUFFER: Failed to execute packet.");
         assert_always();
         break;
       }
-    } while (reader_.read_count());
+    } while (reader_.read_count() && !embedded_stopping_.load(std::memory_order_relaxed));
 
     trace_writer_.WriteIndirectBufferEnd();
     reader_ = old_reader;
@@ -742,6 +743,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
   bool matched = false;
 
   do {
+    if (embedded_stopping_.load(std::memory_order_relaxed)) return false;
     uint32_t value = value_ref;
     if (is_memory) {
       trace_writer_.WriteMemoryRead(CpuToGpu(poll_reg_addr & ~uint32_t(0x3)),
@@ -764,7 +766,18 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
           // User wants it fast and dangerous.
           // do nothing
         } else {
-          xe::threading::Sleep(std::chrono::milliseconds(wait / 0x100));
+          // Bound each sleep in the embedded stop path, even for enormous
+          // guest-supplied waits. Preserve the requested wait in normal play.
+          if (kernel_state_->EmbeddedWaitCancellationEnabled()) {
+            uint32_t remaining = wait / 0x100;
+            while (remaining && !embedded_stopping_.load()) {
+              const uint32_t slice = std::min(remaining, 10u);
+              xe::threading::Sleep(std::chrono::milliseconds(slice));
+              remaining -= slice;
+            }
+          } else {
+            xe::threading::Sleep(std::chrono::milliseconds(wait / 0x100));
+          }
           ReturnFromWait();
         }
 
@@ -1438,13 +1451,14 @@ uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,
   do {
     if (!COMMAND_PROCESSOR::ExecutePacket()) {
       // This probably should be fatal - but we're going to continue anyways.
-      XELOGE("**** PRIMARY RINGBUFFER: Failed to execute packet.");
+      if (embedded_stopping_.load()) break;
+        XELOGE("**** PRIMARY RINGBUFFER: Failed to execute packet.");
       assert_always();
       break;
     }
-  } while (reader_.read_count());
+  } while (reader_.read_count() && !embedded_stopping_.load(std::memory_order_relaxed));
 
-  COMMAND_PROCESSOR::OnPrimaryBufferEnd();
+  if (!embedded_stopping_.load()) COMMAND_PROCESSOR::OnPrimaryBufferEnd();
 
   trace_writer_.WritePrimaryBufferEnd();
 
@@ -1463,10 +1477,11 @@ void COMMAND_PROCESSOR::ExecutePacket(uint32_t ptr, uint32_t count) {
 
   do {
     if (!COMMAND_PROCESSOR::ExecutePacket()) {
-      XELOGE("**** ExecutePacket: Failed to execute packet.");
+      if (embedded_stopping_.load()) break;
+        XELOGE("**** ExecutePacket: Failed to execute packet.");
       assert_always();
       break;
     }
-  } while (reader_.read_count());
+  } while (reader_.read_count() && !embedded_stopping_.load(std::memory_order_relaxed));
   reader_ = old_reader;
 }

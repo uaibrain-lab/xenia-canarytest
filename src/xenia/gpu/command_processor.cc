@@ -237,14 +237,31 @@ bool CommandProcessor::Initialize() {
   return true;
 }
 
+void CommandProcessor::RequestEmbeddedStop() {
+  embedded_stopping_.store(true);
+  worker_running_.store(false);
+  pause_release_event_->Set();
+  write_ptr_index_event_->Set();
+}
+
+bool CommandProcessor::JoinEmbeddedStop() {
+  if (!worker_thread_) return true;
+  if (threading::Wait(worker_thread_->thread(), false, std::chrono::seconds(5)) !=
+      threading::WaitResult::kSuccess) return false;
+  worker_thread_.reset();
+  return true;
+}
+
 void CommandProcessor::Shutdown() {
   EndTracing();
 
   worker_running_ = false;
   pause_release_event_->Set();
   write_ptr_index_event_->Set();
-  worker_thread_->Wait(0, 0, 0, nullptr);
-  worker_thread_.reset();
+  if (worker_thread_) {
+    worker_thread_->Wait(0, 0, 0, nullptr);
+    worker_thread_.reset();
+  }
 }
 
 void CommandProcessor::InitializeShaderStorage(
@@ -407,10 +424,12 @@ void CommandProcessor::WorkerThreadMain() {
         continue;
       }
     }
+    if (embedded_stopping_.load()) break;
     assert_true(read_ptr_index_ != write_ptr_index);
 
     // Execute. Note that we handle wraparound transparently.
     read_ptr_index_ = ExecutePrimaryBuffer(read_ptr_index_, write_ptr_index);
+    if (embedded_stopping_.load()) break;
 
     // TODO(benvanik): use reader->Read_update_freq_ and only issue after moving
     //     that many indices.

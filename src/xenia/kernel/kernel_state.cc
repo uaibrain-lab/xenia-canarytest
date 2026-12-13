@@ -16,6 +16,7 @@
 #include "xenia/base/byte_stream.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
+#include "xenia/gpu/graphics_system.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/util/shim_utils.h"
@@ -1017,6 +1018,13 @@ void KernelState::TerminateTitle() {
       if (current != threads_by_id_.end() && current->second == thread.get())
         threads_by_id_.erase(current);
     }
+    // Join GPU workers before destroying any title modules or memory.
+    // The UI is still pumped by the embedding runtime during this call.
+    global_lock.unlock();
+    if (auto* graphics = emulator_->graphics_system(); graphics &&
+        !graphics->QuiesceEmbeddedWorkers())
+      throw std::runtime_error("Embedded GPU workers did not quiesce");
+    global_lock.lock();
     // Join deferred guest callbacks before purging their kernel objects.
     dispatch_thread_running_ = false;
     dispatch_cond_.notify_all();

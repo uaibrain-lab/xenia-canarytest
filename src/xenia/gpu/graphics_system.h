@@ -53,6 +53,7 @@ class GraphicsSystem {
                          ui::WindowedAppContext* app_context,
                          bool with_presentation);
   virtual void Shutdown();
+  bool QuiesceEmbeddedWorkers();
 
   // May be called from any thread any number of times, even during recovery
   // from a device loss.

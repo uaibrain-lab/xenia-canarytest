@@ -312,6 +312,20 @@ X_STATUS GraphicsSystem::Setup(cpu::Processor* processor,
   return X_STATUS_SUCCESS;
 }
 
+bool GraphicsSystem::QuiesceEmbeddedWorkers() {
+  // The kernel has stopped guest execution and closed interrupt admission.
+  // Retain all GPU objects if a native worker fails to exit.
+  frame_limiter_worker_running_.store(false);
+  if (command_processor_) command_processor_->RequestEmbeddedStop();
+  if (frame_limiter_worker_thread_) {
+    if (threading::Wait(frame_limiter_worker_thread_->thread(), false,
+                        std::chrono::seconds(5)) != threading::WaitResult::kSuccess)
+      return false;
+    frame_limiter_worker_thread_.reset();
+  }
+  return !command_processor_ || command_processor_->JoinEmbeddedStop();
+}
+
 void GraphicsSystem::Shutdown() {
   if (command_processor_) {
     EndTracing();
