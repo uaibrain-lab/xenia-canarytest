@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include <chrono>
 #include <ranges>
 #include <stdexcept>
 
@@ -596,6 +597,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
             // letting the worker exit. Standalone retains its stop behavior.
             if (!dispatch_thread_running_ &&
                 (!embedded_stop_requested() || dispatch_queue_.empty())) {
+                if (embedded_stop_requested()) embedded_dispatch_closed_ = true;
               global_lock.unlock();
               break;
             }
@@ -605,6 +607,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
               });
               if (!dispatch_thread_running_ &&
                   (!embedded_stop_requested() || dispatch_queue_.empty())) {
+                if (embedded_stop_requested()) embedded_dispatch_closed_ = true;
                 global_lock.unlock();
                 break;
               }
@@ -1023,6 +1026,7 @@ void KernelState::TerminateTitle() {
                         std::chrono::milliseconds(5000)) != threading::WaitResult::kSuccess)
       throw std::runtime_error("Embedded kernel dispatch did not exit");
     global_lock.lock();
+    embedded_dispatch_closed_ = true;
     if (!dispatch_queue_.empty())
       throw std::runtime_error("Embedded kernel dispatch queue not drained");
     dispatch_thread_.reset();
@@ -1334,7 +1338,14 @@ void KernelState::CompleteOverlappedDeferredEx(
     std::function<X_RESULT(uint32_t&, uint32_t&)> completion_callback,
     uint32_t overlapped_ptr, std::function<void()> pre_callback,
     std::function<void()> post_callback) {
+  auto global_lock = global_critical_region_.Acquire();
   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
+  if (embedded_dispatch_closed_) {
+    XOverlappedSetResult(ptr, X_ERROR_CANCELLED);
+    XOverlappedSetExtendedError(ptr, X_ERROR_CANCELLED);
+    XOverlappedSetLength(ptr, 0);
+    return;
+  }
   XOverlappedSetResult(ptr, X_ERROR_IO_PENDING);
   XOverlappedSetContext(ptr, XThread::GetCurrentThreadHandle());
   X_HANDLE event_handle = XOverlappedGetEvent(ptr);
@@ -1346,7 +1357,6 @@ void KernelState::CompleteOverlappedDeferredEx(
       ev.get<XEvent>()->Reset();
     }
   }
-  auto global_lock = global_critical_region_.Acquire();
   dispatch_queue_.push_back([this, completion_callback, overlapped_ptr,
                              pre_callback, post_callback]() {
     if (pre_callback) {
@@ -1366,6 +1376,7 @@ void KernelState::CompleteOverlappedDeferredEx(
 
 void KernelState::Dispatch(std::function<void()> fn) {
   auto global_lock = global_critical_region_.Acquire();
+  if (embedded_dispatch_closed_) return;
   dispatch_queue_.push_back(std::move(fn));
   dispatch_cond_.notify_all();
 }

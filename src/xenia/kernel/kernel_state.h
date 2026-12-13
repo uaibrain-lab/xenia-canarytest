@@ -438,6 +438,8 @@ class KernelState {
   std::atomic<uint32_t> queued_dpc_count_ = 0;
   std::condition_variable_any dispatch_cond_;
   std::list<std::function<void()>> dispatch_queue_;
+  // Guarded by the global critical region, including the worker's final pop.
+  bool embedded_dispatch_closed_ = false;
 
   uint32_t ke_timestamp_bundle_ptr_ = 0;
   std::unique_ptr<xe::threading::HighResolutionTimer> timestamp_timer_;
