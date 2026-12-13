@@ -88,6 +88,12 @@ bool EmbeddedXeniaRuntime::SetFrameLimit(uint32_t fps) {
   return true;
 }
 
+bool EmbeddedXeniaRuntime::SetAchievementSink(
+    kernel::xam::arara_achievement::Sink sink, void* ctx) {
+  if (!context_.IsInUIThread() || used_ || released_) return false;
+  return kernel::xam::arara_achievement::Bind(this, sink, ctx);
+}
+
 LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
   if (request.mode != ExecutionMode::kEmulated ||
       request.target_id != kXeniaEmulatorId || !request.path.is_absolute())
@@ -182,6 +188,7 @@ bool EmbeddedXeniaRuntime::Shutdown() {
         state == Emulator::TitleThreadState::kWaitFailed)
       return false;
   }
+  kernel::xam::arara_achievement::Clear(this);
   ReleaseRuntime();
   released_ = true;
   return true;
@@ -237,6 +244,20 @@ __declspec(dllexport) void* uaibrain_xenia_core_create_v1(
         core_window, width, height, std::filesystem::path(storage_root));
   } catch (...) {
     return nullptr;
+  }
+}
+
+// Optional achievement ABI extension. Register before boot; context must
+// survive until successful release. Callback runs on an engine thread.
+__declspec(dllexport) int uaibrain_xenia_core_set_achievement_sink_v1(
+    void* handle, xe::kernel::xam::arara_achievement::Sink sink,
+    void* context) noexcept {
+  if (!handle || !sink) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+               ->SetAchievementSink(sink, context) ? 1 : 0;
+  } catch (...) {
+    return 0;
   }
 }
 

@@ -5,6 +5,7 @@
 #include <memory>
 #include "xenia/launcher/embedded_core_window.h"
 #include "xenia/launcher/xenia_backend.h"
+#include "xenia/kernel/xam/arara_achievement_events.h"
 
 namespace xe::launcher {
 
@@ -24,6 +25,7 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   bool Shutdown();
   // Pre-boot only: 0 = engine default, 30 or 60 = guest frame pacing.
   bool SetFrameLimit(uint32_t fps);
+  bool SetAchievementSink(kernel::xam::arara_achievement::Sink sink, void* ctx);
 
  private:
   void ReleaseRuntime();
