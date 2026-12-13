@@ -37,7 +37,7 @@ class XeniaBackend final : public RuntimeBackend {
   // emulator before another launch (guest mounts are not yet reusable).
   // These methods must run on the owning UI thread. kStopped means the
   // title has stopped, NOT that GPU/audio or the emulator is released.
-  enum class SessionState { kIdle, kRunning, kStopped, kFailed };
+  enum class SessionState { kIdle, kRunning, kStopped, kFailed, kGpuLost };
   // Embedded hosts may defer kernel cleanup to their release path.
   SessionState PollSession(bool terminate_on_exit = true);
   bool StopSession();

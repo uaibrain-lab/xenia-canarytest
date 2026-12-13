@@ -296,11 +296,11 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   if (!backend_) return XeniaBackend::SessionState::kIdle;
   if (emulator_ && emulator_->graphics_system() &&
       emulator_->graphics_system()->embedded_gpu_lost())
-    return XeniaBackend::SessionState::kFailed;
+    return XeniaBackend::SessionState::kGpuLost;
   window_.Tick(width, height, focused);
   if (emulator_ && emulator_->graphics_system() &&
       emulator_->graphics_system()->embedded_gpu_lost())
-    return XeniaBackend::SessionState::kFailed;
+    return XeniaBackend::SessionState::kGpuLost;
   if (emulator_ && emulator_->kernel_state() &&
       emulator_->kernel_state()->embedded_exit_requested())
     return XeniaBackend::SessionState::kStopped;
@@ -629,6 +629,7 @@ __declspec(dllexport) int uaibrain_xenia_core_capture_menu_backdrop_v1(
 }
 
 // Stable C ABI values: 0 idle, 1 running, 2 stopped, -1 failed.
+// Additive -2: graphics device lost (release still mandatory).
 // Stopped is NOT permission to recreate the host presenter: release first.
 __declspec(dllexport) int uaibrain_xenia_core_tick_v1(
     void* handle, uint32_t width, uint32_t height, int focused) noexcept {
@@ -641,6 +642,7 @@ __declspec(dllexport) int uaibrain_xenia_core_tick_v1(
       case State::kRunning: return 1;
       case State::kStopped: return 2;
       case State::kFailed: return -1;
+      case State::kGpuLost: return -2;
     }
   } catch (...) {
     return -1;
