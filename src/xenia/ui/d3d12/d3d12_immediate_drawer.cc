@@ -268,6 +268,8 @@ std::unique_ptr<ImmediateTexture> D3D12ImmediateDrawer::CreateTexture(
                                 : SamplerIndex::kNearestClamp;
   }
 
+  // Do not hand a caller a texture with no backing GPU resource.
+  if (!resource) return nullptr;
   // Manage by this immediate drawer if successfully created a resource.
   std::unique_ptr<D3D12ImmediateTexture> texture =
       std::make_unique<D3D12ImmediateTexture>(
