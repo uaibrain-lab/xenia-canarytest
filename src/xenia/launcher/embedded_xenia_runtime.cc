@@ -12,7 +12,7 @@
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
-#include "xenia/hid/xinput/xinput_hid.h"
+#include "xenia/hid/xinput/xinput_input_driver.h"
 #include "xenia/launcher/game_upload_contract.h"
 #include "xenia/ui/graphics_provider.h"
 #include "xenia/ui/immediate_drawer.h"
@@ -137,6 +137,54 @@ bool EmbeddedXeniaRuntime::IsAvailable(std::string* reason) const {
   return !error;
 }
 
+namespace {
+template <typename T>
+cvar::ConfigVar<T>* EmbeddedGraphicsCvar(const char* name) {
+  if (!cvar::ConfigVars) return nullptr;
+  const auto it = cvar::ConfigVars->find(name);
+  return it == cvar::ConfigVars->end() ? nullptr
+      : dynamic_cast<cvar::ConfigVar<T>*>(it->second);
+}
+}
+
+bool EmbeddedXeniaRuntime::SetBootGraphics(uint32_t flags, int32_t anisotropy) {
+  if (!context_.IsInUIThread() || used_ || released_ || flags > 3 ||
+      anisotropy < -1 || anisotropy > 5) return false;
+  auto* vsync = EmbeddedGraphicsCvar<bool>("vsync");
+  auto* async = EmbeddedGraphicsCvar<bool>("async_shader_compilation");
+  auto* af = EmbeddedGraphicsCvar<int32_t>("anisotropic_override");
+  if (!vsync || !async || !af) return false;
+  boot_graphics_overridden_ = true;
+  vsync->SetCommandLineValue((flags & 1u) != 0);
+  async->SetCommandLineValue((flags & 2u) != 0);
+  af->SetCommandLineValue(anisotropy);
+  return true;
+}
+
+bool EmbeddedXeniaRuntime::SetDisplay(uint32_t effect, uint32_t sharpness,
+                                      uint32_t flags) {
+  if (!context_.IsInUIThread() || released_ || effect > 2 ||
+      sharpness > 100 || flags > 7) return false;
+  display_effect_ = effect;
+  display_sharpness_ = sharpness;
+  display_flags_ = flags;
+  if (!emulator_ || !emulator_->graphics_system()) return !used_;
+  auto* presenter = emulator_->graphics_system()->presenter();
+  if (!presenter) return false;
+  using Effect = ui::Presenter::GuestOutputPaintConfig::Effect;
+  auto config = presenter->GetGuestOutputPaintConfigFromUIThread();
+  config.SetEffect(effect == 0 ? Effect::kBilinear :
+                   effect == 1 ? Effect::kCas : Effect::kFsr);
+  config.SetCasAdditionalSharpness(float(sharpness) / 100.0f);
+  config.SetFsrSharpnessReduction(2.0f * (1.0f - float(sharpness) / 100.0f));
+  config.SetAllowOverscanCutoff((flags & 1u) != 0);
+  config.SetDither((flags & 2u) != 0);
+  presenter->SetGuestOutputPaintConfigFromUIThread(config);
+  presenter->SetEmbeddedFpsOverlay((flags & 4u) != 0);
+  presenter->RequestUIPaintFromUIThread();
+  return true;
+}
+
 bool EmbeddedXeniaRuntime::SetFrameLimit(uint32_t fps) {
   if (!context_.IsInUIThread() || used_ || released_ ||
       (fps != 0 && fps != 30 && fps != 60)) return false;
@@ -169,11 +217,13 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
     if (!window_.Open()) return {false, "Cannot open borrowed CoreWindow."};
     // InputSystem::Setup does not initialize individual drivers. Prepare the
     // real driver before creating the guest and fail instead of using nop HID.
-    auto driver = hid::xinput::Create(&window_, 0);
+    auto driver = std::make_unique<hid::xinput::XInputInputDriver>(&window_, 0);
     if (!driver || driver->Setup() != X_STATUS_SUCCESS) {
       Shutdown();
       return {false, "XInput initialization failed."};
     }
+    driver->SetEmbeddedControls(control_flags_, deadzone_, sensitivity_, rumble_);
+    input_driver_ = driver.get();
     emulator_ = std::make_unique<Emulator>(
         std::filesystem::path{}, storage_root_, content, cache, true);
     const X_STATUS status = RunWithUIPump(context_, [&]() {
@@ -203,13 +253,25 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
       Shutdown();
       return {false, "Xenia presenter cannot attach to the host CoreWindow."};
     }
+    if (!SetDisplay(display_effect_, display_sharpness_, display_flags_)) {
+      Shutdown();
+      return {false, "Xenia display configuration rejected."};
+    }
     backend_ = std::make_unique<XeniaBackend>(emulator_.get());
     // Mount and inspect the title on a worker. CompleteLaunch explicitly
     // dispatches its UI-affine portion back through the app context.
     auto result = RunWithUIPump(context_, [&]() {
       return backend_->Launch(request);
     });
-    if (!result.started) Shutdown();
+    if (!result.started) {
+      Shutdown();
+      return result;
+    }
+    // Title config callbacks may change the presenter policy during launch.
+    if (!SetDisplay(display_effect_, display_sharpness_, display_flags_)) {
+      Shutdown();
+      return {false, "Xenia title display policy rejected."};
+    }
     return result;
   } catch (const std::exception& error) {
     Shutdown();
@@ -228,12 +290,24 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   return backend_->PollSession(false);
 }
 
+bool EmbeddedXeniaRuntime::SetControls(uint32_t flags, uint32_t deadzone,
+                                       uint32_t sensitivity, uint32_t rumble) {
+  if (!context_.IsInUIThread() || released_ || flags > 7 || deadzone > 30 ||
+      sensitivity < 50 || sensitivity > 200 || rumble > 200) return false;
+  control_flags_ = flags; deadzone_ = deadzone;
+  sensitivity_ = sensitivity; rumble_ = rumble;
+  if (used_ && input_driver_ && backend_)
+    input_driver_->SetEmbeddedControls(flags, deadzone, sensitivity, rumble);
+  return true;
+}
+
 bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
   if (!context_.IsInUIThread() || released_ || !backend_ || !emulator_)
     return false;
   if (backend_->PollSession(false) != XeniaBackend::SessionState::kRunning)
     return false;
   if (paused) {
+    if (input_driver_) input_driver_->SetEmbeddedInputBlocked(true);
     if (host_paused_ || emulator_->is_paused()) return true;
     // Pause waits for graphics/audio/guest threads. Service UI work while
     // they quiesce, as in setup and termination.
@@ -243,12 +317,17 @@ bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
       return host_paused_;
     });
   }
-  if (!host_paused_) return true;
-  return RunWithUIPump(context_, [this]() {
+  if (!host_paused_) {
+    if (input_driver_) input_driver_->SetEmbeddedInputBlocked(false);
+    return true;
+  }
+  const bool resumed = RunWithUIPump(context_, [this]() {
     emulator_->Resume();
     host_paused_ = emulator_->is_paused();
     return !host_paused_;
   });
+  if (resumed && input_driver_) input_driver_->SetEmbeddedInputBlocked(false);
+  return resumed;
 }
 
 bool EmbeddedXeniaRuntime::SetMenuImage(const uint8_t* rgba, uint32_t width,
@@ -364,8 +443,20 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
   window_.RequestClose();
   drain();
   backend_.reset();
-  emulator_.reset();
+  input_driver_ = nullptr;
+  // Some subsystem shutdown paths synchronously marshal presenter cleanup
+  // back to the UI thread. Join the destructor while servicing that queue.
+  if (emulator_) RunWithUIPump(context_, [this]() {
+    emulator_.reset();
+    return true;
+  }, false);
   host_paused_ = false;
+  if (boot_graphics_overridden_) {
+    if (auto* c = EmbeddedGraphicsCvar<bool>("vsync")) c->ClearCommandLineValue();
+    if (auto* c = EmbeddedGraphicsCvar<bool>("async_shader_compilation")) c->ClearCommandLineValue();
+    if (auto* c = EmbeddedGraphicsCvar<int32_t>("anisotropic_override")) c->ClearCommandLineValue();
+    boot_graphics_overridden_ = false;
+  }
   if (frame_limit_overridden_) {
     if (auto* setting = FrameLimitCvar()) setting->ClearCommandLineValue();
     frame_limit_overridden_ = false;
@@ -434,6 +525,34 @@ __declspec(dllexport) int uaibrain_xenia_core_set_paused_v1(
   } catch (...) {
     return 0;
   }
+}
+
+__declspec(dllexport) int uaibrain_xenia_core_set_display_v1(
+    void* handle, uint32_t effect, uint32_t sharpness, uint32_t flags) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetDisplay(effect, sharpness, flags) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+
+__declspec(dllexport) int uaibrain_xenia_core_set_boot_graphics_v1(
+    void* handle, uint32_t flags, int32_t anisotropy) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetBootGraphics(flags, anisotropy) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+
+__declspec(dllexport) int uaibrain_xenia_core_set_controls_v1(
+    void* handle, uint32_t flags, uint32_t deadzone,
+    uint32_t sensitivity, uint32_t rumble) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetControls(flags, deadzone, sensitivity, rumble) ? 1 : 0;
+  } catch (...) { return 0; }
 }
 
 // Host pixels are copied into an upload buffer before return. Null + zero

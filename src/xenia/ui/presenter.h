@@ -347,6 +347,10 @@ class Presenter {
 
   // Turns the frame rate overlay on or off in the global config.
   static void ToggleFrameRateOverlay();
+  // Per-presenter override: -1 keeps standalone global configuration.
+  void SetEmbeddedFpsOverlay(bool enabled) {
+    embedded_fps_overlay_.store(enabled ? 1 : 0, std::memory_order_relaxed);
+  }
 
  protected:
   enum class PaintResult {
@@ -988,6 +992,7 @@ class Presenter {
   bool guest_output_active_last_refresh_ = false;
 
   std::function<float()> frame_rate_source_;
+  std::atomic<int> embedded_fps_overlay_{-1};
   std::vector<GuestOutputPaintFlow::ClearRectangle>
       frame_rate_overlay_rectangles_;
 

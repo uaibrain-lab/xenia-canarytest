@@ -91,8 +91,30 @@ jobs:
           if (!$dumpbin) { throw "dumpbin unavailable" }
           $exports = & $dumpbin.FullName /exports $dll | Out-String
           if ($LASTEXITCODE -ne 0) { throw "dumpbin failed" }
-          foreach ($name in @("abi", "create", "boot", "tick", "release", "set_frame_limit", "set_paused", "set_menu_image", "capture_menu_backdrop")) {
+          foreach ($name in @("abi", "create", "boot", "tick", "release", "set_frame_limit", "set_paused", "set_menu_image", "capture_menu_backdrop", "set_controls", "set_display", "set_boot_graphics")) {
             if ($exports -notmatch "uaibrain_xenia_core_${name}_v1") { throw "Missing export: $name" }
           }
           Copy-Item LICENSE build-embedded-uwp/embedded-xenia/Release/LICENSE
           git rev-parse HEAD | Set-Content build-embedded-uwp/embedded-xenia/Release/source-revision.txt
+
+          & $dumpbin.FullName /dependents $dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Checkout host staging contract
+        uses: actions/checkout@v6
+        with:
+          repository: uaibrain-lab/jadyxtest
+          ref: 23b2d786524a40c391fd444a0a061a614a57bc69
+          path: stage-host
+          sparse-checkout: |
+            tools/xbox/stage-embedded-xenia.py
+            tools/xbox/stage-embedded-ps2.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify development DLL staging (no APPX)
+        run: |
+          python stage-host/tools/xbox/stage-embedded-xenia.py build-embedded-uwp/embedded-xenia/Release build-embedded-uwp/staging-check .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content build-embedded-uwp/staging-check/Xenia-Native-Dependencies.json
+

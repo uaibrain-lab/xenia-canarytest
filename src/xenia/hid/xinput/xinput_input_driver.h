@@ -10,6 +10,7 @@
 #ifndef XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 #define XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 
+#include <atomic>
 #include "xenia/hid/input_driver.h"
 
 namespace xe {
@@ -22,6 +23,9 @@ class XInputInputDriver final : public InputDriver {
   ~XInputInputDriver() override;
 
   X_STATUS Setup() override;
+  // Only the embedded host enables this policy; standalone remains unchanged.
+  void SetEmbeddedControls(uint32_t flags, uint32_t deadzone, uint32_t sensitivity, uint32_t rumble);
+  void SetEmbeddedInputBlocked(bool blocked);
 
   X_RESULT GetCapabilities(uint32_t user_index, uint32_t flags,
                            X_INPUT_CAPABILITIES* out_caps) override;
@@ -32,6 +36,8 @@ class XInputInputDriver final : public InputDriver {
   virtual InputType GetInputType() const override;
 
  private:
+  std::atomic<uint32_t> embedded_controls_{0};
+  std::atomic<bool> embedded_input_blocked_{false};
   void* module_;
   void* XInputGetCapabilities_;
   void* XInputGetState_;

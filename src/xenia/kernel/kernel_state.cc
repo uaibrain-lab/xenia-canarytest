@@ -95,6 +95,8 @@ KernelState::KernelState(Memory* memory, cpu::Processor* processor,
 }
 
 KernelState::~KernelState() {
+  // The timer accesses thread and guest memory state. Stop it before teardown.
+  timestamp_timer_.reset();
   SetExecutableModule(nullptr);
 
   if (dispatch_thread_running_) {
@@ -102,6 +104,8 @@ KernelState::~KernelState() {
     dispatch_cond_.notify_all();
     dispatch_thread_->Wait(0, 0, 0, nullptr);
   }
+  dispatch_queue_.clear();
+  dispatch_thread_.reset();
 
   executable_module_.reset();
   user_modules_.clear();
@@ -588,7 +592,9 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
           while (dispatch_thread_running_) {
             global_lock.lock();
             if (dispatch_queue_.empty()) {
-              dispatch_cond_.wait(global_lock);
+              dispatch_cond_.wait(global_lock, [this]() {
+                return !dispatch_thread_running_ || !dispatch_queue_.empty();
+              });
               if (!dispatch_thread_running_) {
                 global_lock.unlock();
                 break;
@@ -942,7 +948,54 @@ void KernelState::TerminateTitle() {
   terminate_notifications_.clear();
   */
 
-  // Kill all guest threads.
+  // The embedded external stop can release the global lock while a guest
+  // thread exits or registers another thread. Never retain a map iterator
+  // or an unowned XThread across that boundary.
+  if (emulator_->embedded_host() && !XThread::IsInThread()) {
+    for (;;) {
+      const auto it = std::find_if(threads_by_id_.begin(), threads_by_id_.end(),
+          [](const auto& entry) { return entry.second->is_guest_thread(); });
+      if (it == threads_by_id_.end()) break;
+      const auto id = it->first;
+      auto thread = retain_object(it->second);
+      auto* native = thread->thread();
+      if (!native)
+        throw std::runtime_error("Embedded guest thread has no native handle");
+      const auto before = threading::Wait(native, false, std::chrono::milliseconds(0));
+      if (before == threading::WaitResult::kTimeout) {
+        if (!native->Suspend())
+          throw std::runtime_error("Cannot suspend embedded guest thread");
+        // A never-started native thread cannot hold host locks. A started
+        // thread requires the existing CPU safe-point machinery.
+        const bool started = thread->has_started_native();
+        global_lock.unlock();
+        if (started && !processor_->StepToGuestSafePoint(id))
+          throw std::runtime_error("Cannot establish embedded guest safe point");
+        if (thread->Terminate(0) != X_STATUS_SUCCESS ||
+            threading::Wait(native, false, std::chrono::milliseconds(0)) !=
+                threading::WaitResult::kSuccess)
+          throw std::runtime_error("Embedded guest native thread did not exit");
+        global_lock.lock();
+      } else if (before != threading::WaitResult::kSuccess) {
+        throw std::runtime_error("Cannot query embedded guest native thread");
+      }
+      const auto current = threads_by_id_.find(id);
+      if (current != threads_by_id_.end() && current->second == thread.get())
+        threads_by_id_.erase(current);
+    }
+    // Join deferred guest callbacks before purging their kernel objects.
+    dispatch_thread_running_ = false;
+    dispatch_cond_.notify_all();
+    global_lock.unlock();
+    if (dispatch_thread_ &&
+        threading::Wait(dispatch_thread_->thread(), false,
+                        std::chrono::milliseconds(5000)) != threading::WaitResult::kSuccess)
+      throw std::runtime_error("Embedded kernel dispatch did not exit");
+    global_lock.lock();
+    dispatch_queue_.clear();
+    dispatch_thread_.reset();
+  } else {
+  // Standalone and guest-initiated termination retain the original path.
   for (auto it = threads_by_id_.begin(); it != threads_by_id_.end();) {
     if (!XThread::IsInThread(it->second) && it->second->is_guest_thread()) {
       auto thread = it->second;
@@ -971,6 +1024,8 @@ void KernelState::TerminateTitle() {
     } else {
       ++it;
     }
+  }
+
   }
 
   // Third: Unload all user modules (including the executable).

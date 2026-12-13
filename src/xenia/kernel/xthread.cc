@@ -418,6 +418,7 @@ X_STATUS XThread::Create() {
 
   params.stack_size = 16_MiB;  // Allocate a big host stack.
   thread_ = xe::threading::Thread::Create(params, [this]() {
+    started_native_.store(true, std::memory_order_release);
     // Set thread ID override. This is used by logging.
     xe::threading::set_current_thread_id(handle());
 
@@ -1231,6 +1232,7 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state,
     params.create_suspended = true;  // Not done restoring yet.
     params.stack_size = 16_MiB;
     thread->thread_ = xe::threading::Thread::Create(params, [thread, state]() {
+      thread->started_native_.store(true, std::memory_order_release);
       // Set thread ID override. This is used by logging.
       xe::threading::set_current_thread_id(thread->handle());
 

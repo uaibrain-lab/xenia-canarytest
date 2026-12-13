@@ -13,6 +13,8 @@
 #include "xenia/base/platform_win.h"
 
 #include <xinput.h>  // NOLINT(build/include_order)
+#include <algorithm>
+#include <cmath>
 
 #include "xenia/base/clock.h"
 #include "xenia/base/logging.h"
@@ -94,6 +96,45 @@ X_STATUS XInputInputDriver::Setup() {
   return X_STATUS_SUCCESS;
 #endif
 }
+
+void XInputInputDriver::SetEmbeddedControls(uint32_t flags, uint32_t deadzone,
+                                            uint32_t sensitivity, uint32_t rumble) {
+  embedded_controls_.store(0x80u | flags | (deadzone << 8) |
+                           (sensitivity << 16) | (rumble << 24), std::memory_order_release);
+}
+
+void XInputInputDriver::SetEmbeddedInputBlocked(bool blocked) {
+  embedded_input_blocked_.store(blocked, std::memory_order_release);
+  if (blocked && XInputSetState_) {
+    XINPUT_VIBRATION zero{};
+    auto set = reinterpret_cast<decltype(&XInputSetState)>(XInputSetState_);
+    for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) set(i, &zero);
+  }
+}
+
+namespace {
+void ScaleEmbeddedStick(SHORT& x, SHORT& y, uint32_t deadzone, uint32_t sensitivity,
+                        bool invert_x, bool invert_y) {
+  float fx = float(x) / 32768.0f, fy = float(y) / 32768.0f;
+  const float length = std::hypot(fx, fy);
+  const float dz = float(deadzone) / 100.0f;
+  if (length <= dz || length == 0.0f) { x = y = 0; return; }
+  const float target = std::clamp((length - dz) / (1.0f - dz) *
+                                 float(sensitivity) / 100.0f, 0.0f, 1.0f);
+  const float factor = target / length;
+  fx *= factor * (invert_x ? -1.0f : 1.0f);
+  fy *= factor * (invert_y ? -1.0f : 1.0f);
+  x = static_cast<SHORT>(std::clamp(std::lround(fx * 32768.0f), -32768l, 32767l));
+  y = static_cast<SHORT>(std::clamp(std::lround(fy * 32768.0f), -32768l, 32767l));
+}
+WORD SwapFaceButtons(WORD buttons) {
+  const WORD a = XINPUT_GAMEPAD_A, b = XINPUT_GAMEPAD_B;
+  const WORD x = XINPUT_GAMEPAD_X, y = XINPUT_GAMEPAD_Y;
+  return static_cast<WORD>((buttons & ~(a | b | x | y)) |
+      ((buttons & a) ? b : 0) | ((buttons & b) ? a : 0) |
+      ((buttons & x) ? y : 0) | ((buttons & y) ? x : 0));
+}
+}  // namespace
 
 constexpr uint64_t SKIP_INVALID_CONTROLLER_TIME = 1100;
 static uint64_t last_invalid_time[4];
@@ -179,6 +220,22 @@ X_RESULT XInputInputDriver::GetState(uint32_t user_index,
     return result;
   }
 
+  const auto policy = embedded_controls_.load(std::memory_order_acquire);
+  if (policy & 0x80u) {
+    auto& pad = native_state.state.Gamepad;
+    if (embedded_input_blocked_.load(std::memory_order_acquire)) {
+      pad = {};
+    } else {
+      if (policy & 1u) pad.wButtons = SwapFaceButtons(pad.wButtons);
+      const WORD chord = XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK;
+      if ((pad.wButtons & chord) == chord)
+        pad.wButtons = static_cast<WORD>(pad.wButtons & ~chord);
+      const uint32_t dz = (policy >> 8) & 0xffu;
+      ScaleEmbeddedStick(pad.sThumbLX, pad.sThumbLY, dz, 100, false, false);
+      ScaleEmbeddedStick(pad.sThumbRX, pad.sThumbRY, dz, (policy >> 16) & 0xffu,
+                         (policy & 2u) != 0, (policy & 4u) != 0);
+    }
+  }
   out_state->packet_number = native_state.state.dwPacketNumber;
   out_state->gamepad.buttons = native_state.state.Gamepad.wButtons;
   out_state->gamepad.left_trigger = native_state.state.Gamepad.bLeftTrigger;
@@ -200,6 +257,15 @@ X_RESULT XInputInputDriver::SetState(uint32_t user_index,
   XINPUT_VIBRATION native_vibration;
   native_vibration.wLeftMotorSpeed = vibration->left_motor_speed;
   native_vibration.wRightMotorSpeed = vibration->right_motor_speed;
+  const auto policy = embedded_controls_.load(std::memory_order_acquire);
+  if (policy & 0x80u) {
+    const uint32_t strength = embedded_input_blocked_.load(std::memory_order_acquire)
+                                  ? 0 : policy >> 24;
+    native_vibration.wLeftMotorSpeed = static_cast<WORD>(std::min(
+        65535u, uint32_t(native_vibration.wLeftMotorSpeed) * strength / 100u));
+    native_vibration.wRightMotorSpeed = static_cast<WORD>(std::min(
+        65535u, uint32_t(native_vibration.wRightMotorSpeed) * strength / 100u));
+  }
   auto xiss = (decltype(&XInputSetState))XInputSetState_;
   DWORD result = xiss(user_index, &native_vibration);
   if (result == ERROR_DEVICE_NOT_CONNECTED) {
@@ -239,6 +305,18 @@ X_RESULT XInputInputDriver::GetKeystroke(uint32_t user_index, uint32_t flags,
     return result;
   }
 
+  const auto policy = embedded_controls_.load(std::memory_order_acquire);
+  if (policy & 0x80u) {
+    if (embedded_input_blocked_.load(std::memory_order_acquire)) return ERROR_EMPTY;
+    if (policy & 1u) {
+      switch (native_keystroke.VirtualKey) {
+        case VK_PAD_A: native_keystroke.VirtualKey = VK_PAD_B; break;
+        case VK_PAD_B: native_keystroke.VirtualKey = VK_PAD_A; break;
+        case VK_PAD_X: native_keystroke.VirtualKey = VK_PAD_Y; break;
+        case VK_PAD_Y: native_keystroke.VirtualKey = VK_PAD_X; break;
+      }
+    }
+  }
   out_keystroke->virtual_key = native_keystroke.VirtualKey;
   out_keystroke->unicode = native_keystroke.Unicode;
   out_keystroke->flags = native_keystroke.Flags;
