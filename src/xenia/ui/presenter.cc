@@ -1090,7 +1090,8 @@ Presenter::LayOutFrameRateOverlay(uint32_t surface_width,
   frame_rate_overlay_rectangles_.clear();
   shadow_count_out = 0;
 
-  if (!cvars::fps_overlay || !frame_rate_source_) {
+  const int embedded = embedded_fps_overlay_.load(std::memory_order_relaxed);
+  if (!(embedded < 0 ? cvars::fps_overlay : embedded != 0) || !frame_rate_source_) {
     return frame_rate_overlay_rectangles_;
   }
 

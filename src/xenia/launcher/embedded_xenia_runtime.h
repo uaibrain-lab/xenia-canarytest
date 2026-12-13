@@ -35,6 +35,8 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
                            uint32_t* width, uint32_t* height);
   // Pre-boot only: 0 = engine default, 30 or 60 = guest frame pacing.
   bool SetFrameLimit(uint32_t fps);
+  bool SetDisplay(uint32_t effect, uint32_t sharpness, uint32_t flags);
+  bool SetBootGraphics(uint32_t flags, int32_t anisotropy);
 
  private:
   void ReleaseRuntime();
@@ -49,6 +51,8 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   bool host_paused_ = false;
   hid::xinput::XInputInputDriver* input_driver_ = nullptr;
   uint32_t control_flags_ = 0, deadzone_ = 12, sensitivity_ = 100, rumble_ = 100;
+  uint32_t display_effect_ = 0, display_sharpness_ = 50, display_flags_ = 0;
+  bool boot_graphics_overridden_ = false;
   bool used_ = false;
   bool released_ = false;
 };
