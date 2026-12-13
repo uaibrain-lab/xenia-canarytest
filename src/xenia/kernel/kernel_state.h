@@ -348,7 +348,7 @@ class KernelState {
   // Runs fn on the dispatch thread, which has a guest context.
   void Dispatch(std::function<void()> fn);
 
-  bool Save(ByteStream* stream);
+  bool Save(ByteStream* stream, bool require_complete = false);
   bool Restore(ByteStream* stream);
 
   uint32_t notification_position_ = 2;

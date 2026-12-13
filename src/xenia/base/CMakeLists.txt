@@ -15,6 +15,9 @@ if(_base_exclude AND _base_srcs)
   set_target_properties(xenia-base PROPERTIES SOURCES "${_base_srcs}")
 endif()
 target_link_libraries(xenia-base PUBLIC fmt)
+if(WIN32)
+  target_link_libraries(xenia-base PRIVATE bcrypt)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Only SDL3's headers: the library is loaded at runtime, see LoadSDL3Library.
   target_include_directories(xenia-base PRIVATE

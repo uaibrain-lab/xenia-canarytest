@@ -1392,19 +1392,26 @@ void KernelState::Dispatch(std::function<void()> fn) {
   dispatch_cond_.notify_all();
 }
 
-bool KernelState::Save(ByteStream* stream) {
+bool KernelState::Save(ByteStream* stream, bool require_complete) {
+  // The strict Pulse path must never use the desktop debugger's unbounded
+  // stepping. Until coordinated CPU capture is available, fail closed.
+  if (require_complete) {
+    auto threads = object_table_.GetObjectsByType<XThread>();
+    for (const auto& thread : threads) {
+      if (thread->is_guest_thread() && thread->is_running()) return false;
+    }
+  }
   XELOGD("Serializing the kernel...");
   stream->Write(kKernelSaveSignature);
 
   // Save the object table
-  object_table_.Save(stream);
+  if (!object_table_.Save(stream)) return false;
 
   // Write the TLS allocation bitmap
   // We save XThreads absolutely first, as they will execute code upon save
   // (which could modify the kernel state)
   auto threads = object_table_.GetObjectsByType<XThread>();
-  uint32_t* num_threads_ptr =
-      reinterpret_cast<uint32_t*>(stream->data() + stream->offset());
+  const size_t num_threads_offset = stream->offset();
   stream->Write(static_cast<uint32_t>(threads.size()));
 
   size_t num_threads = threads.size();
@@ -1416,18 +1423,23 @@ bool KernelState::Save(ByteStream* stream) {
       continue;
     }
 
+    const auto thread_offset = stream->offset();
     if (!thread->Save(stream)) {
       XELOGD("Failed to save thread \"{}\"", thread->name());
+      if (require_complete) return false;
+      stream->set_offset(thread_offset);
       num_threads--;
     }
   }
 
-  *num_threads_ptr = static_cast<uint32_t>(num_threads);
+  const size_t after_threads = stream->offset();
+  stream->set_offset(num_threads_offset);
+  stream->Write(static_cast<uint32_t>(num_threads));
+  stream->set_offset(after_threads);
 
   // Save all other objects
   auto objects = object_table_.GetAllObjects();
-  uint32_t* num_objects_ptr =
-      reinterpret_cast<uint32_t*>(stream->data() + stream->offset());
+  const size_t num_objects_offset = stream->offset();
   stream->Write(static_cast<uint32_t>(objects.size()));
 
   size_t num_objects = objects.size();
@@ -1445,6 +1457,7 @@ bool KernelState::Save(ByteStream* stream) {
     if (!object->Save(stream)) {
       XELOGD("Did not save object of type {}",
              static_cast<uint32_t>(object->type()));
+      if (require_complete) return false;
       assert_always();
 
       // Revert backwards and overwrite if a save failed.
@@ -1453,7 +1466,10 @@ bool KernelState::Save(ByteStream* stream) {
     }
   }
 
-  *num_objects_ptr = static_cast<uint32_t>(num_objects);
+  const size_t after_objects = stream->offset();
+  stream->set_offset(num_objects_offset);
+  stream->Write(static_cast<uint32_t>(num_objects));
+  stream->set_offset(after_objects);
   return true;
 }
 
