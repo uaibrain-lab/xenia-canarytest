@@ -75,6 +75,7 @@ class StoreStackWalker final : public StackWalker {
       if (seen++ >= offset) {
         pcs[captured++] = pc;
         digest = (digest ^ pc) * 1099511628211ull;
+        if (captured == count) break;
       }
       DWORD64 base = 0;
       PRUNTIME_FUNCTION entry = nullptr;

@@ -969,10 +969,15 @@ void KernelState::TerminateTitle() {
         // thread requires the existing CPU safe-point machinery.
         const bool started = thread->has_started_native();
         global_lock.unlock();
-        if (started && !processor_->StepToGuestSafePoint(id))
+        if (started && !processor_->PrepareEmbeddedThreadTermination(native))
           throw std::runtime_error("Cannot establish embedded guest safe point");
-        if (thread->Terminate(0) != X_STATUS_SUCCESS ||
-            threading::Wait(native, false, std::chrono::milliseconds(0)) !=
+        // A thread may have exited naturally while its native host call
+        // completed. Do not release the self handle a second time.
+        if (threading::Wait(native, false, std::chrono::milliseconds(0)) !=
+                threading::WaitResult::kSuccess &&
+            thread->Terminate(0) != X_STATUS_SUCCESS)
+          throw std::runtime_error("Embedded guest termination failed");
+        if (threading::Wait(native, false, std::chrono::milliseconds(0)) !=
                 threading::WaitResult::kSuccess)
           throw std::runtime_error("Embedded guest native thread did not exit");
         global_lock.lock();
