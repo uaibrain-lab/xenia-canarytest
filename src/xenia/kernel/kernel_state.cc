@@ -1022,12 +1022,8 @@ void KernelState::TerminateTitle() {
     auto files = object_table_.GetObjectsByType<XFile>();
     global_lock.unlock();
     for (auto& file : files) {
-      using Access = xe::filesystem::FileAccess;
-      if (file->file_access() & (Access::kGenericWrite | Access::kFileWriteData |
-                                 Access::kFileAppendData)) {
-        if (file->Flush() != X_STATUS_SUCCESS)
-          throw std::runtime_error("Embedded writable guest file flush failed");
-      }
+      if (file->FlushPending() != X_STATUS_SUCCESS)
+        throw std::runtime_error("Embedded dirty guest file flush failed");
     }
     global_lock.lock();
     files.clear();

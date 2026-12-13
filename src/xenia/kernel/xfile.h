@@ -182,6 +182,7 @@ class XFile : public XObject {
 
   X_STATUS SetLength(size_t length);
   X_STATUS Flush();
+  X_STATUS FlushPending();
   X_STATUS Rename(const std::filesystem::path file_path);
 
   void RegisterIOCompletionPort(uint32_t key, object_ref<XIOCompletion> port);
@@ -213,6 +214,7 @@ class XFile : public XObject {
   std::unique_ptr<threading::Event> async_event_ = nullptr;
 
   mutable std::mutex file_lock_;
+  bool pending_write_ = false;  // guarded by file_lock_
   std::mutex completion_port_lock_;
   std::vector<std::pair<uint32_t, object_ref<XIOCompletion>>> completion_ports_;
 
