@@ -286,6 +286,7 @@ class X64Emitter : public Xbyak::CodeGenerator {
   Xbyak::Label& epilog_label() { return *epilog_label_; }
 
   void MarkSourceOffset(const hir::Instr* i);
+  void MarkPulseCaptureBoundary(uint32_t guest_pc);
 
   void DebugBreak();
   void Trap(uint16_t trap_type = 0);
@@ -454,6 +455,7 @@ class X64Emitter : public Xbyak::CodeGenerator {
   uint32_t debug_info_flags_ = 0;
   FunctionTraceData* trace_data_ = nullptr;
   Arena source_map_arena_;
+  std::vector<PulseCaptureMarker> pulse_capture_markers_;
 
   size_t stack_size_ = 0;
 

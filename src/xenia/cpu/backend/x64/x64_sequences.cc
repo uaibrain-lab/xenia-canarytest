@@ -585,6 +585,14 @@ struct CONTEXT_BARRIER
 };
 EMITTER_OPCODE_TABLE(OPCODE_CONTEXT_BARRIER, CONTEXT_BARRIER);
 
+struct PULSE_CAPTURE_BARRIER
+    : Sequence<PULSE_CAPTURE_BARRIER, I<OPCODE_PULSE_CAPTURE_BARRIER, VoidOp, OffsetOp>> {
+  static void Emit(X64Emitter& e, const EmitArgType& i) {
+    e.MarkPulseCaptureBoundary(static_cast<uint32_t>(i.instr->src1.offset));
+  }
+};
+EMITTER_OPCODE_TABLE(OPCODE_PULSE_CAPTURE_BARRIER, PULSE_CAPTURE_BARRIER);
+
 // ============================================================================
 // OPCODE_MAX
 // ============================================================================

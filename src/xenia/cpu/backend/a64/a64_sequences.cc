@@ -125,6 +125,14 @@ struct CONTEXT_BARRIER
 };
 EMITTER_OPCODE_TABLE(OPCODE_CONTEXT_BARRIER, CONTEXT_BARRIER);
 
+// ARM64 has no snapshot-marker consumer yet. Preserve the volatile HIR
+// semantics but don't advertise an exact native capture location.
+struct PULSE_CAPTURE_BARRIER
+    : Sequence<PULSE_CAPTURE_BARRIER, I<OPCODE_PULSE_CAPTURE_BARRIER, VoidOp, OffsetOp>> {
+  static void Emit(A64Emitter& e, const EmitArgType& i) {}
+};
+EMITTER_OPCODE_TABLE(OPCODE_PULSE_CAPTURE_BARRIER, PULSE_CAPTURE_BARRIER);
+
 // ============================================================================
 // OPCODE_ASSIGN
 // ============================================================================

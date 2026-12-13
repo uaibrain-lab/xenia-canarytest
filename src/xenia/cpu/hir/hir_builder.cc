@@ -1236,6 +1236,12 @@ void HIRBuilder::ContextBarrier() {
   AppendInstr(OPCODE_CONTEXT_BARRIER_info, 0);
 }
 
+void HIRBuilder::PulseCaptureBarrier(uint32_t guest_pc) {
+  auto* i = AppendInstr(OPCODE_PULSE_CAPTURE_BARRIER_info, 0);
+  i->src1.offset = guest_pc;
+  i->src2.value = i->src3.value = nullptr;
+}
+
 Value* HIRBuilder::LoadMmio(cpu::MMIORange* mmio_range, uint32_t address,
                             TypeName type) {
   Instr* i = AppendInstr(OPCODE_LOAD_MMIO_info, 0, AllocValue(type));

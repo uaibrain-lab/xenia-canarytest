@@ -1145,7 +1145,7 @@ bool XThread::Save(ByteStream* stream) {
   stream->Write(kThreadSaveSignature);
   stream->Write(thread_name_);
 
-  ThreadSavedState state;
+  ThreadSavedState state{};
   state.thread_id = thread_id_;
   state.is_main_thread = main_thread_;
   state.is_running = running_;

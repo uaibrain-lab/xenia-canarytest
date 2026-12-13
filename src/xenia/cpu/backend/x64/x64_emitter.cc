@@ -120,6 +120,7 @@ bool X64Emitter::Emit(GuestFunction* function, HIRBuilder* builder,
   debug_info_flags_ = debug_info_flags;
   trace_data_ = &function->trace_data();
   source_map_arena_.Reset();
+  pulse_capture_markers_.clear();
 
   // Fill the generator with code.
   EmitFunctionInfo func_info = {};
@@ -129,6 +130,7 @@ bool X64Emitter::Emit(GuestFunction* function, HIRBuilder* builder,
 
   // Copy the final code to the cache and relocate it.
   *out_code_size = getSize();
+  function->pulse_capture_markers() = pulse_capture_markers_;
   *out_code_address = Emplace(func_info, function);
 
   // Stash source map.
@@ -372,6 +374,13 @@ void X64Emitter::EmitProfilerEpilogue() {
     add(qword[r10], rdx);
   }
 #endif
+}
+
+void X64Emitter::MarkPulseCaptureBoundary(uint32_t guest_pc) {
+  pulse_capture_markers_.push_back({static_cast<uint32_t>(getSize()), guest_pc});
+  // A distinct instruction makes an exact sampled RIP unambiguous and
+  // does not modify guest registers, host flags or the native stack.
+  nop();
 }
 
 void X64Emitter::MarkSourceOffset(const Instr* i) {

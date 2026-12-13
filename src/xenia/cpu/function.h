@@ -31,6 +31,12 @@ struct SourceMapEntry {
   uint32_t hir_offset;     // Block ordinal (16b) | Instr ordinal (16b)
   uint32_t code_offset;    // Offset from emitted code start.
 };
+// Exact machine-code offsets, not nearest source-map entries. A marker
+// alone is insufficient to restore a thread with an outstanding host call.
+struct PulseCaptureMarker {
+  uint32_t code_offset;
+  uint32_t guest_pc;
+};
 enum class SaveRestoreType : uint8_t { NONE, GPR, VMX, FPR };
 
 class Function : public Symbol {
@@ -136,6 +142,16 @@ class GuestFunction : public Function {
   }
   FunctionTraceData& trace_data() { return trace_data_; }
   std::vector<SourceMapEntry>& source_map() { return source_map_; }
+  std::vector<PulseCaptureMarker>& pulse_capture_markers() { return pulse_capture_markers_; }
+  uint32_t FindExactPulseCapturePc(uintptr_t host_pc) const {
+    const auto base = reinterpret_cast<uintptr_t>(machine_code());
+    if (!base || host_pc < base || host_pc - base >= machine_code_length()) return 0;
+    const auto offset = host_pc - base;
+    for (const auto& marker : pulse_capture_markers_) {
+      if (marker.code_offset == offset) return marker.guest_pc;
+    }
+    return 0;
+  }
 
   ExternHandler extern_handler() const { return extern_handler_; }
   Export* export_data() const { return export_data_; }
@@ -158,6 +174,7 @@ class GuestFunction : public Function {
   std::unique_ptr<FunctionDebugInfo> debug_info_;
   FunctionTraceData trace_data_;
   std::vector<SourceMapEntry> source_map_;
+  std::vector<PulseCaptureMarker> pulse_capture_markers_;
   ExternHandler extern_handler_ = nullptr;
   Export* export_data_ = nullptr;
 };

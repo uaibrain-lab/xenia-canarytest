@@ -68,6 +68,13 @@ class Processor {
   ~Processor();
 
   Memory* memory() const { return memory_; }
+  // Configure before generating guest code. Off until the complete Pulse
+  // capture coordinator is ready; normal execution has no marker overhead.
+  void EnablePulseCaptureMarkers() { pulse_capture_markers_enabled_ = true; }
+  bool pulse_capture_markers_enabled() const { return pulse_capture_markers_enabled_; }
+  // Read-only probe: caller owns a native suspend count. Never steps or
+  // resumes the thread. Nonzero is a candidate, not a complete snapshot.
+  uint32_t ProbePulseCapturePc(threading::Thread* native);
   StackWalker* stack_walker() const { return stack_walker_.get(); }
   ppc::PPCFrontend* frontend() const { return frontend_.get(); }
   backend::Backend* backend() const { return backend_.get(); }
@@ -256,6 +263,7 @@ class Processor {
 
   bool DemandFunction(Function* function);
 
+  bool pulse_capture_markers_enabled_ = false;
   Memory* memory_ = nullptr;
   std::unique_ptr<StackWalker> stack_walker_;
 

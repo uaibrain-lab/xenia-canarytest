@@ -1084,6 +1084,22 @@ uint32_t Processor::StepIntoGuestBranchTarget(uint32_t thread_id, uint32_t pc) {
   return pc;
 }
 
+uint32_t Processor::ProbePulseCapturePc(threading::Thread* native) {
+  if (!pulse_capture_markers_enabled_ || !native || !stack_walker_ ||
+      threading::Wait(native, false, std::chrono::milliseconds(0)) !=
+          threading::WaitResult::kTimeout) return 0;
+  uint64_t host_pc = 0;
+  StackFrame frame{};
+  if (stack_walker_->CaptureStackTrace(native->native_handle(), &host_pc,
+                                       0, 1, nullptr, nullptr) != 1 ||
+      !stack_walker_->ResolveStack(&host_pc, &frame, 1) ||
+      frame.type != StackFrame::Type::kGuest ||
+      !frame.guest_symbol.function || !frame.guest_symbol.function->is_guest()) return 0;
+  auto* function = static_cast<GuestFunction*>(frame.guest_symbol.function);
+  if (function->export_data() || function->extern_handler()) return 0;
+  return function->FindExactPulseCapturePc(static_cast<uintptr_t>(host_pc));
+}
+
 bool Processor::PrepareEmbeddedThreadTermination(threading::Thread* native) {
   if (!native) return false;
   const auto deadline = std::chrono::steady_clock::now() +

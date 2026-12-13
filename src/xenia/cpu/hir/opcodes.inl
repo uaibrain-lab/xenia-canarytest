@@ -717,3 +717,10 @@ DEFINE_OPCODE(
     "reserved_store",
     OPCODE_SIG_V_V_V,
     OPCODE_FLAG_MEMORY | OPCODE_FLAG_VOLATILE)
+
+// Explicit volatile context boundary for opt-in embedded state capture.
+DEFINE_OPCODE(
+    OPCODE_PULSE_CAPTURE_BARRIER,
+    "pulse_capture_barrier",
+    OPCODE_SIG_X_O,
+    OPCODE_FLAG_VOLATILE)

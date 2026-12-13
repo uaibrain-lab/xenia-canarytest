@@ -171,6 +171,11 @@ bool PPCHIRBuilder::Emit(GuestFunction* function, uint32_t flags) {
     // instruction executes.
     if (opcode_info.type == PPCOpcodeType::kSync) {
       ContextBarrier();
+      if (frontend_->processor()->pulse_capture_markers_enabled()) {
+        // A volatile barrier forces the context promotion pass to retain
+        // stores before the marker and reload context values after it.
+        PulseCaptureBarrier(address);
+      }
     }
 
     MaybeBreakOnInstruction(address);
