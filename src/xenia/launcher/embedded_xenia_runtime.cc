@@ -388,6 +388,9 @@ bool EmbeddedXeniaRuntime::Shutdown() {
   menu_overlay_.reset();
   menu_backdrop_ = {};
   if (emulator_) {
+    // Stop physical vibration before waking a paused title for termination.
+    // The input driver remains blocked until its destructor.
+    if (input_driver_ && backend_) input_driver_->SetEmbeddedInputBlocked(true);
     // GPU/audio workers must be awake before kernel safe-point processing
     // and destructor joins. A host-owned pause is ours to balance.
     if (host_paused_) {

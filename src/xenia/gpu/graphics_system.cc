@@ -60,7 +60,13 @@ GraphicsSystem::GraphicsSystem() : frame_limiter_worker_running_(false) {
       memory::PageAccess::kReadWrite));
 }
 
-GraphicsSystem::~GraphicsSystem() = default;
+GraphicsSystem::~GraphicsSystem() {
+  // RegisterFile has a dedicated host allocation, not a guest heap.
+  if (register_file_) {
+    memory::DeallocFixed(register_file_, 0, memory::DeallocationType::kRelease);
+    register_file_ = nullptr;
+  }
+}
 
 // The trace writer is compiled out of Release unless XENIA_ENABLE_GPU_TRACE is
 // enabled.

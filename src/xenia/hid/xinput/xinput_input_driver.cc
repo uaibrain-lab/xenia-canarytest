@@ -35,6 +35,8 @@ XInputInputDriver::XInputInputDriver(xe::ui::Window* window,
       XInputEnable_(nullptr) {}
 
 XInputInputDriver::~XInputInputDriver() {
+  if (embedded_controls_.load(std::memory_order_acquire) & 0x80u)
+    SetEmbeddedInputBlocked(true);
   if (module_) {
 #if !defined(XENIA_XINPUT_UWP)
     FreeLibrary((HMODULE)module_);
@@ -104,6 +106,7 @@ void XInputInputDriver::SetEmbeddedControls(uint32_t flags, uint32_t deadzone,
 }
 
 void XInputInputDriver::SetEmbeddedInputBlocked(bool blocked) {
+  std::lock_guard<std::mutex> lock(vibration_mutex_);
   embedded_input_blocked_.store(blocked, std::memory_order_release);
   if (blocked && XInputSetState_) {
     XINPUT_VIBRATION zero{};
@@ -137,30 +140,29 @@ WORD SwapFaceButtons(WORD buttons) {
 }  // namespace
 
 constexpr uint64_t SKIP_INVALID_CONTROLLER_TIME = 1100;
-static uint64_t last_invalid_time[4];
-
-static DWORD should_skip(uint32_t user_index) {
+uint32_t XInputInputDriver::ShouldSkip(uint32_t user_index) {
   if (user_index >= XUSER_MAX_COUNT) return ERROR_DEVICE_NOT_CONNECTED;
-  uint64_t time = last_invalid_time[user_index];
+  const uint64_t time = last_invalid_time_[user_index].load(std::memory_order_relaxed);
   if (time) {
     uint64_t deltatime = xe::Clock::QueryHostUptimeMillis() - time;
 
     if (deltatime < SKIP_INVALID_CONTROLLER_TIME) {
       return ERROR_DEVICE_NOT_CONNECTED;
     }
-    last_invalid_time[user_index] = 0;
+    auto expected = time;
+    last_invalid_time_[user_index].compare_exchange_strong(expected, 0, std::memory_order_relaxed);
   }
   return 0;
 }
 
-static void set_skip(uint32_t user_index) {
+void XInputInputDriver::SetSkip(uint32_t user_index) {
   if (user_index >= XUSER_MAX_COUNT) return;
-  last_invalid_time[user_index] = xe::Clock::QueryHostUptimeMillis();
+  last_invalid_time_[user_index].store(xe::Clock::QueryHostUptimeMillis(), std::memory_order_relaxed);
 }
 
 X_RESULT XInputInputDriver::GetCapabilities(uint32_t user_index, uint32_t flags,
                                             X_INPUT_CAPABILITIES* out_caps) {
-  DWORD skipper = should_skip(user_index);
+  DWORD skipper = ShouldSkip(user_index);
   if (skipper) {
     return skipper;
   }
@@ -171,7 +173,7 @@ X_RESULT XInputInputDriver::GetCapabilities(uint32_t user_index, uint32_t flags,
            &native_caps);
   if (result) {
     if (result == ERROR_DEVICE_NOT_CONNECTED) {
-      set_skip(user_index);
+      SetSkip(user_index);
     }
     return result;
   }
@@ -195,7 +197,7 @@ X_RESULT XInputInputDriver::GetCapabilities(uint32_t user_index, uint32_t flags,
 
 X_RESULT XInputInputDriver::GetState(uint32_t user_index,
                                      X_INPUT_STATE* out_state) {
-  DWORD skipper = should_skip(user_index);
+  DWORD skipper = ShouldSkip(user_index);
   if (skipper) {
     return skipper;
   }
@@ -215,7 +217,7 @@ X_RESULT XInputInputDriver::GetState(uint32_t user_index,
   DWORD result = xigs(user_index, &native_state.state);
   if (result) {
     if (result == ERROR_DEVICE_NOT_CONNECTED) {
-      set_skip(user_index);
+      SetSkip(user_index);
     }
     return result;
   }
@@ -250,10 +252,13 @@ X_RESULT XInputInputDriver::GetState(uint32_t user_index,
 
 X_RESULT XInputInputDriver::SetState(uint32_t user_index,
                                      X_INPUT_VIBRATION* vibration) {
-  DWORD skipper = should_skip(user_index);
+  DWORD skipper = ShouldSkip(user_index);
   if (skipper) {
     return skipper;
   }
+  // Serialize physical vibration writes with focus loss and shutdown so
+  // a racing guest cannot re-enable a motor after the zero command.
+  std::lock_guard<std::mutex> lock(vibration_mutex_);
   XINPUT_VIBRATION native_vibration;
   native_vibration.wLeftMotorSpeed = vibration->left_motor_speed;
   native_vibration.wRightMotorSpeed = vibration->right_motor_speed;
@@ -269,7 +274,7 @@ X_RESULT XInputInputDriver::SetState(uint32_t user_index,
   auto xiss = (decltype(&XInputSetState))XInputSetState_;
   DWORD result = xiss(user_index, &native_vibration);
   if (result == ERROR_DEVICE_NOT_CONNECTED) {
-    set_skip(user_index);
+    SetSkip(user_index);
   }
   return result;
 }

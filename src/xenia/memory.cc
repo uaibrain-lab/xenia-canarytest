@@ -359,6 +359,9 @@ static const struct {
     },
 };
 int Memory::MapViews(uint8_t* mapping_base) {
+  // An earlier partial map attempt may have failed to unmap a view.
+  // Do not overwrite the only record of that allocation.
+  for (auto* view : views_.all_views) if (view) return 1;
   assert_true(xe::countof(map_info) == xe::countof(views_.all_views));
   // 0xE0000000 4 KB offset is emulated via host_address_offset and on the CPU
   // side if system allocation granularity is bigger than 4 KB.
@@ -383,7 +386,12 @@ void Memory::UnmapViews() {
     if (views_.all_views[n]) {
       size_t length = map_info[n].virtual_address_end -
                       map_info[n].virtual_address_start + 1;
-      xe::memory::UnmapFileView(mapping_, views_.all_views[n], length);
+      if (xe::memory::UnmapFileView(mapping_, views_.all_views[n], length)) {
+        views_.all_views[n] = nullptr;
+      } else {
+        // Never retry mapping over a stale address or unmap another owner.
+        XELOGE("Failed to unmap Xenia guest view {}", n);
+      }
     }
   }
 }

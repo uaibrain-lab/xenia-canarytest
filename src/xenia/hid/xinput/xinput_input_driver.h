@@ -10,7 +10,9 @@
 #ifndef XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 #define XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 
+#include <array>
 #include <atomic>
+#include <mutex>
 #include "xenia/hid/input_driver.h"
 
 namespace xe {
@@ -36,6 +38,11 @@ class XInputInputDriver final : public InputDriver {
   virtual InputType GetInputType() const override;
 
  private:
+  uint32_t ShouldSkip(uint32_t user_index);
+  void SetSkip(uint32_t user_index);
+  // Disconnected-controller backoff belongs to this driver, not the DLL.
+  std::array<std::atomic<uint64_t>, 4> last_invalid_time_{};
+  std::mutex vibration_mutex_;
   std::atomic<uint32_t> embedded_controls_{0};
   std::atomic<bool> embedded_input_blocked_{false};
   void* module_;
