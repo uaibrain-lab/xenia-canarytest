@@ -1084,6 +1084,43 @@ uint32_t Processor::StepIntoGuestBranchTarget(uint32_t thread_id, uint32_t pc) {
   return pc;
 }
 
+bool Processor::PrepareEmbeddedThreadTermination(threading::Thread* native) {
+  if (!native) return false;
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(1500);
+  for (;;) {
+    const auto state = threading::Wait(native, false, std::chrono::milliseconds(0));
+    if (state == threading::WaitResult::kSuccess) return true;
+    if (state != threading::WaitResult::kTimeout || !stack_walker_) {
+      native->Resume();
+      return false;
+    }
+    uint64_t host_pc = 0;
+    StackFrame frame{};
+    if (stack_walker_->CaptureStackTrace(native->native_handle(), &host_pc,
+                                        0, 1, nullptr, nullptr) == 1 &&
+        stack_walker_->ResolveStack(&host_pc, &frame, 1) &&
+        frame.type == StackFrame::Type::kGuest && frame.guest_pc &&
+        frame.guest_symbol.function && frame.guest_symbol.function->is_guest()) {
+      return true;
+    }
+    // Do not use debugger stepping here: its temporary breakpoints can
+    // signal another thread and wait forever for a debugger continuation.
+    // Give a native call a short chance to return to JIT code. Never remove
+    // additional suspend counts owned by the title or debugger.
+    uint32_t previous = 0;
+    if (!native->Resume(&previous))
+      return threading::Wait(native, false, std::chrono::milliseconds(0)) ==
+             threading::WaitResult::kSuccess;
+    if (previous != 1 || std::chrono::steady_clock::now() >= deadline)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (!native->Suspend())
+      return threading::Wait(native, false, std::chrono::milliseconds(0)) ==
+             threading::WaitResult::kSuccess;
+  }
+}
+
 uint32_t Processor::StepToGuestSafePoint(uint32_t thread_id, bool ignore_host) {
   // This cannot be done if we're the calling thread!
   if (thread_id == ThreadState::GetThreadID()) {

@@ -18,6 +18,7 @@
 #include "xenia/base/cvar.h"
 #include "xenia/base/mapped_memory.h"
 #include "xenia/base/mutex.h"
+#include "xenia/base/threading.h"
 #include "xenia/cpu/backend/backend.h"
 #include "xenia/cpu/debug_listener.h"
 #include "xenia/cpu/entry_table.h"
@@ -183,6 +184,12 @@ class Processor {
   // in host code you want to ignore.
   // Returns the new PC guest address.
   uint32_t StepToGuestSafePoint(uint32_t thread_id, bool ignore_host = false);
+
+  // Embedded destruction does not need to synchronize PPC registers for a
+  // save state. The caller owns one native suspend count. Success means the
+  // thread is signalled or suspended in actual generated guest code; failure
+  // relinquishes that count and must not be followed by native termination.
+  bool PrepareEmbeddedThreadTermination(threading::Thread* native);
 
   uint32_t GuestAtomicIncrement32(ppc::PPCContext* context,
                                   uint32_t guest_address);

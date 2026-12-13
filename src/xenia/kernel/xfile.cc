@@ -312,6 +312,7 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
       std::span<uint8_t>(memory()->TranslateVirtual(buffer_guest_address),
                          buffer_length),
       size_t(byte_offset), &bytes_written);
+  if (bytes_written || (buffer_length && XSUCCEEDED(result))) pending_write_ = true;
   if (out_pending && !is_synchronous_) {
     *out_pending = device()->is_io_queued() ||
                    (!allow_buffering_ && buffer_length && !extends_file &&
@@ -336,9 +337,26 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
   return result;
 }
 
+X_STATUS XFile::Flush() {
+  std::lock_guard<std::mutex> lock(file_lock_);
+  const auto result = file_->Flush();
+  if (result == X_STATUS_SUCCESS) pending_write_ = false;
+  return result;
+}
+
+X_STATUS XFile::FlushPending() {
+  std::lock_guard<std::mutex> lock(file_lock_);
+  if (!pending_write_) return X_STATUS_SUCCESS;
+  const auto result = file_->Flush();
+  if (result == X_STATUS_SUCCESS) pending_write_ = false;
+  return result;
+}
+
 X_STATUS XFile::SetLength(size_t length) {
   std::lock_guard<std::mutex> lock(file_lock_);
-  return file_->SetLength(length);
+  const auto result = file_->SetLength(length);
+  if (result == X_STATUS_SUCCESS) pending_write_ = true;
+  return result;
 }
 X_STATUS XFile::Rename(const std::filesystem::path file_path) {
   entry()->Rename(file_path);

@@ -63,6 +63,14 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer,
   }
 }
 
+X_STATUS HostPathFile::Flush() {
+  if (!(file_access_ & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
+                        FileAccess::kFileAppendData))) {
+    return X_STATUS_ACCESS_DENIED;
+  }
+  return file_handle_->FlushChecked() ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
+}
+
 X_STATUS HostPathFile::SetLength(size_t length) {
   if (!(file_access_ &
         (FileAccess::kGenericWrite | FileAccess::kFileWriteData))) {
