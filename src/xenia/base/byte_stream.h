@@ -10,8 +10,10 @@
 #ifndef XENIA_BASE_BYTE_STREAM_H_
 #define XENIA_BASE_BYTE_STREAM_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace xe {
 
@@ -36,7 +38,10 @@ class ByteStream {
   size_t data_length() const { return data_length_; }
 
   size_t offset() const { return offset_; }
-  void set_offset(size_t offset) { offset_ = offset; }
+  void set_offset(size_t offset);
+  size_t remaining() const { return data_length_ - offset_; }
+  // Check before allocating a length-prefixed field or changing page access.
+  void Require(size_t length) const;
 
   template <typename T>
   T Read() {

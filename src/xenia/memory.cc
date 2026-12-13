@@ -789,13 +789,9 @@ void Memory::DumpMap() {
 
 bool Memory::Save(ByteStream* stream) {
   XELOGD("Serializing memory...");
-  heaps_.v00000000.Save(stream);
-  heaps_.v40000000.Save(stream);
-  heaps_.v80000000.Save(stream);
-  heaps_.v90000000.Save(stream);
-  heaps_.physical.Save(stream);
-
-  return true;
+  return heaps_.v00000000.Save(stream) && heaps_.v40000000.Save(stream) &&
+         heaps_.v80000000.Save(stream) && heaps_.v90000000.Save(stream) &&
+         heaps_.physical.Save(stream);
 }
 
 bool Memory::Restore(ByteStream* stream) {
@@ -935,13 +931,15 @@ bool BaseHeap::Save(ByteStream* stream) {
     if (page.state & kMemoryAllocationCommit) {
       void* addr = TranslateRelative(i * page_size_);
 
+      // A bounded write may fail; check it before altering guest protection.
+      stream->Require(page_size_);
       memory::PageAccess old_access;
-      memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite,
-                      &old_access);
+      if (!memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite,
+                           &old_access)) return false;
 
       stream->Write(addr, page_size_);
 
-      memory::Protect(addr, page_size_, old_access, nullptr);
+      if (!memory::Protect(addr, page_size_, old_access, nullptr)) return false;
     }
   }
 
