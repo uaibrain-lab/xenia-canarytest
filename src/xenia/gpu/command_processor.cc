@@ -194,8 +194,10 @@ CommandProcessor::CommandProcessor(GraphicsSystem* graphics_system,
       trace_writer_(graphics_system->memory()->physical_membase()),
       worker_running_(true),
       write_ptr_index_event_(xe::threading::Event::CreateAutoResetEvent(false)),
+      pause_release_event_(xe::threading::Event::CreateManualResetEvent(true)),
       write_ptr_index_(0) {
   assert_not_null(write_ptr_index_event_);
+  assert_not_null(pause_release_event_);
 }
 
 CommandProcessor::~CommandProcessor() = default;
@@ -239,6 +241,7 @@ void CommandProcessor::Shutdown() {
   EndTracing();
 
   worker_running_ = false;
+  pause_release_event_->Set();
   write_ptr_index_event_->Set();
   worker_thread_->Wait(0, 0, 0, nullptr);
   worker_thread_.reset();
@@ -431,12 +434,15 @@ void CommandProcessor::Pause() {
   }
   paused_ = true;
 
+  // A native self-suspend after signalling the fence races with Resume.
+  // A manual-reset gate retains an early resume/shutdown signal.
+  pause_release_event_->Reset();
   threading::Fence fence;
-  CallInThread([&fence]() {
+  CallInThread([this, &fence]() {
     fence.Signal();
-    threading::Thread::GetCurrentThread()->Suspend();
+    xe::threading::Wait(pause_release_event_.get(), false);
   });
-
+  write_ptr_index_event_->Set();
   fence.Wait();
 }
 
@@ -446,7 +452,7 @@ void CommandProcessor::Resume() {
   }
   paused_ = false;
 
-  worker_thread_->thread()->Resume();
+  pause_release_event_->Set();
 }
 
 bool CommandProcessor::Save(ByteStream* stream) {

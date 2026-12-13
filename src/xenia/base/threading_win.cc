@@ -666,6 +666,14 @@ class Win32Thread : public Win32Handle<Thread> {
              static_cast<uint32_t>(status));
       std::abort();
     }
+    // NtTerminateThread may return before the target is signalled. The
+    // kernel releases guest modules immediately after Terminate returns.
+    // Never free those while the native thread is still executing.
+    if (GetThreadId(handle_) != GetCurrentThreadId() &&
+        WaitForSingleObject(handle_, INFINITE) != WAIT_OBJECT_0) {
+      XELOGE("Native thread did not signal termination");
+      std::abort();
+    }
 #endif
   }
 

@@ -8,6 +8,7 @@
  */
 
 #include <ranges>
+#include <stdexcept>
 
 #include "xenia/emulator.h"
 
@@ -1200,14 +1201,24 @@ void Emulator::Pause() {
   auto current_thread = kernel::XThread::IsInThread()
                             ? kernel::XThread::GetCurrentThread()
                             : nullptr;
-  for (auto thread : threads) {
+  if (embedded_host_) embedded_paused_threads_.reserve(threads.size());
+  for (auto& thread : threads) {
     // Don't pause ourself or host threads.
     if (thread == current_thread || !thread->can_debugger_suspend()) {
       continue;
     }
 
     if (thread->is_running()) {
-      thread->thread()->Suspend(nullptr);
+      if (!embedded_host_) {
+        thread->thread()->Suspend(nullptr);
+      } else if (thread->thread()->Suspend(nullptr)) {
+        embedded_paused_threads_.emplace_back(thread);
+      } else {
+        // Undo only our acquired suspend counts before reporting failure.
+        lock.unlock();
+        Resume();
+        throw std::runtime_error("Embedded Xenia thread suspension failed");
+      }
     }
   }
 
@@ -1223,6 +1234,22 @@ void Emulator::Resume() {
 
   graphics_system_->Resume();
   audio_system_->Resume();
+
+  if (embedded_host_) {
+    auto lock = global_critical_region::AcquireDirect();
+    // is_running() records guest lifetime, not the native suspend count.
+    // Balance precisely the increments made by Pause, including counts on
+    // threads the guest had already suspended itself.
+    bool resumed = true;
+    for (auto& thread : embedded_paused_threads_) {
+      if (thread->is_running() && !thread->thread()->Resume(nullptr))
+        resumed = false;
+    }
+    embedded_paused_threads_.clear();
+    if (!resumed)
+      throw std::runtime_error("Embedded Xenia thread resume failed");
+    return;
+  }
 
   auto threads =
       kernel_state()->object_table()->GetObjectsByType<kernel::XThread>(

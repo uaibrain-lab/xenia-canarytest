@@ -619,6 +619,7 @@ class CommandProcessor {
   uint32_t read_ptr_writeback_ptr_ = 0;
 
   std::unique_ptr<xe::threading::Event> write_ptr_index_event_;
+  std::unique_ptr<xe::threading::Event> pause_release_event_;
   std::atomic<uint32_t> write_ptr_index_;
 
   uint64_t bin_select_ = 0xFFFFFFFFull;

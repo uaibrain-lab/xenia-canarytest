@@ -386,6 +386,8 @@ class Emulator {
   std::unique_ptr<kernel::util::GameInfoDatabase> game_info_database_;
 
   bool paused_;
+  // Native suspend counts acquired by the embedded host, not guest suspend requests.
+  std::vector<kernel::object_ref<kernel::XThread>> embedded_paused_threads_;
   bool restoring_;
   threading::Fence restore_fence_;  // Fired on restore finish.
 };

@@ -187,6 +187,15 @@ bool EmbeddedXeniaRuntime::Shutdown() {
   // callbacks a second time after the guest and its window were released.
   if (released_) return true;
   if (emulator_) {
+    // GPU/audio workers must be awake before kernel safe-point processing
+    // and destructor joins. A host-owned pause is ours to balance.
+    if (host_paused_) {
+      RunWithUIPump(context_, [this]() {
+        emulator_->Resume();
+        host_paused_ = false;
+        return true;
+      }, false);
+    }
     if (emulator_->is_title_open()) {
       // Kernel termination may wait for guest threads that have queued
       // synchronous UI work. Keep the UI thread pumping those callbacks
@@ -204,6 +213,14 @@ bool EmbeddedXeniaRuntime::Shutdown() {
     if (state == Emulator::TitleThreadState::kRunning ||
         state == Emulator::TitleThreadState::kWaitFailed)
       return false;
+    // A guest-originated debugger pause may remain after the title exits.
+    // Resume its host workers only after guest termination, before joining.
+    if (emulator_->is_paused()) {
+      RunWithUIPump(context_, [this]() {
+        emulator_->Resume();
+        return true;
+      }, false);
+    }
   }
   ReleaseRuntime();
   released_ = true;
