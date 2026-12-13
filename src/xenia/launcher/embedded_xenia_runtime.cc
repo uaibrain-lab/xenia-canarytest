@@ -149,7 +149,7 @@ cvar::ConfigVar<T>* EmbeddedGraphicsCvar(const char* name) {
 
 bool EmbeddedXeniaRuntime::SetBootGraphics(uint32_t flags, int32_t anisotropy) {
   if (!context_.IsInUIThread() || used_ || released_ || flags > 3 ||
-      anisotropy < -1 || anisotropy > 4) return false;
+      anisotropy < -1 || anisotropy > 5) return false;
   auto* vsync = EmbeddedGraphicsCvar<bool>("vsync");
   auto* async = EmbeddedGraphicsCvar<bool>("async_shader_compilation");
   auto* af = EmbeddedGraphicsCvar<int32_t>("anisotropic_override");
