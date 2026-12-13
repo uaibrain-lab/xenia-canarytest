@@ -2,6 +2,7 @@ name: Orchestrator
 
 on:
   push:
+    branches-ignore: [ci/xenia-embedded-20261213]
     paths-ignore:
       - '*.md'
       - 'docs/**'

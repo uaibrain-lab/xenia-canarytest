@@ -2,7 +2,7 @@ name: Embedded Xenia UWP development build
 
 on:
   push:
-    branches: [feature/launcheruwp-integration]
+    branches: [ci/xenia-embedded-20261213]
 
 permissions:
   contents: read
@@ -91,20 +91,8 @@ jobs:
           if (!$dumpbin) { throw "dumpbin unavailable" }
           $exports = & $dumpbin.FullName /exports $dll | Out-String
           if ($LASTEXITCODE -ne 0) { throw "dumpbin failed" }
-          foreach ($name in @("abi", "create", "boot", "tick", "release")) {
+          foreach ($name in @("abi", "create", "boot", "tick", "release", "set_frame_limit", "set_paused")) {
             if ($exports -notmatch "uaibrain_xenia_core_${name}_v1") { throw "Missing export: $name" }
           }
           Copy-Item LICENSE build-embedded-uwp/embedded-xenia/Release/LICENSE
           git rev-parse HEAD | Set-Content build-embedded-uwp/embedded-xenia/Release/source-revision.txt
-
-      - name: Upload development runtime and import library
-        uses: actions/upload-artifact@v7
-        with:
-          name: embedded-xenia-uwp-x64
-          path: |
-            build-embedded-uwp/embedded-xenia/Release/*.dll
-            build-embedded-uwp/embedded-xenia/Release/uaibrain_xenia_embedded.lib
-            build-embedded-uwp/embedded-xenia/Release/LICENSE
-            build-embedded-uwp/embedded-xenia/Release/source-revision.txt
-          if-no-files-found: error
-          retention-days: 7
