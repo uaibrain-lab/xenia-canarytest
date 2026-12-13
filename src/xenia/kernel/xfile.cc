@@ -11,6 +11,7 @@
 #include "xenia/vfs/virtual_file_system.h"
 
 #include "xenia/base/byte_stream.h"
+#include "xenia/base/logging.h"
 #include "xenia/kernel/kernel_state.h"
 
 namespace xe {
@@ -33,8 +34,17 @@ XFile::XFile() : XObject(kObjectType), completion_port_lock_() {
 
 XFile::~XFile() {
   // TODO(benvanik): signal that the file is closing?
-  async_event_->Set();
-  file_->Destroy();
+  if (async_event_) async_event_->Set();
+  if (file_) {
+    // Also cover indirect object releases that never pass through NtClose.
+    // A final failure cannot be returned by a destructor; record it rather
+    // than silently treating the dirty file as durable.
+    if (kernel_state() && kernel_state()->EmbeddedWaitCancellationEnabled() &&
+        FlushPending() != X_STATUS_SUCCESS) {
+      XELOGE("Embedded file destructor: pending data flush failed");
+    }
+    file_->Destroy();
+  }
 }
 
 uint64_t XFile::position() const {

@@ -1274,6 +1274,12 @@ void Emulator::Resume() {
 }
 
 bool Emulator::SaveToFile(const std::filesystem::path& path) {
+  // The desktop serializer has unbounded guest-thread stepping and does not
+  // preserve the embedded host's pause ownership. Do not expose it as Pulse.
+  if (embedded_host_) {
+    XELOGW("Embedded save state is not supported yet");
+    return false;
+  }
   Pause();
 
   filesystem::CreateEmptyFile(path);
@@ -1304,6 +1310,12 @@ bool Emulator::SaveToFile(const std::filesystem::path& path) {
 }
 
 bool Emulator::RestoreFromFile(const std::filesystem::path& path) {
+  // Embedded TerminateTitle is terminal: it joins GPU/audio/dispatch workers.
+  // Restoring into that stopped kernel is not a supported operation.
+  if (embedded_host_) {
+    XELOGW("Embedded save state restore is not supported yet");
+    return false;
+  }
   // Restore the emulator state from a file
   auto map = MappedMemory::Open(path, MappedMemory::Mode::kReadWrite);
   if (!map) {

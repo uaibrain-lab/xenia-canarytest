@@ -548,7 +548,21 @@ uint32_t NtClose(uint32_t handle) {
     // Native types and legacy snapshots retain reference-based closure. A
     // missing legacy open count must not be invented for a guest callback.
     if (handle_count < 0) {
-      return object_table->ReleaseHandleOf(handle, object.get(), generation);
+      if (object->type() != XObject::Type::File ||
+          !kernel_state()->EmbeddedWaitCancellationEnabled()) {
+        return object_table->ReleaseHandleOf(handle, object.get(), generation);
+      }
+      // Retain the file across host I/O, outside the kernel critical region.
+      // Closing a dirty handle must not discard the only record of its writes.
+      global_lock.unlock();
+      const auto flush = object.get<XFile>()->FlushPending();
+      const auto close = object_table->ReleaseHandleOf(handle, object.get(), generation);
+      if (XFAILED(close)) return close;
+      if (XFAILED(flush)) {
+        XELOGE("Embedded file close: dirty data flush failed for {:08X}", handle);
+        return flush;
+      }
+      return close;
     }
     // The open has been consumed even if its callback metadata is now
     // unreadable.
