@@ -8,6 +8,7 @@
  */
 
 #include <ranges>
+#include <stdexcept>
 
 #include "xenia/kernel/kernel_state.h"
 
@@ -955,7 +956,12 @@ void KernelState::TerminateTitle() {
         }
 
         global_lock.unlock();
-        processor_->StepToGuestSafePoint(thread->thread_id());
+        const auto safe_pc = processor_->StepToGuestSafePoint(thread->thread_id());
+        if (emulator_->embedded_host() && !safe_pc) {
+          // Do not destroy a guest potentially holding native locks. The
+          // runtime's release ABI reports failure and retains its ownership.
+          throw std::runtime_error("Cannot establish embedded guest safe point");
+        }
         thread->Terminate(0);
         global_lock.lock();
       }

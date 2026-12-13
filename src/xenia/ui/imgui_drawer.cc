@@ -37,7 +37,14 @@
 #include "third_party/imgui/imstb_truetype.h"
 
 #if XE_PLATFORM_WIN32
+#include "xenia/base/platform_win.h"
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <ShlObj_core.h>
+#define XE_DESKTOP_FONT_DIRECTORY 1
+#else
+#include "embedded_font.h"
+#define XE_STORE_FONT_ASSET 1
+#endif
 #endif
 
 #if XE_PLATFORM_LINUX
@@ -364,7 +371,7 @@ static ImFontConfig MakeCjkFontConfig() {
 }
 #endif
 
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_FONT_DIRECTORY)
 // Returns an empty path if the folder can't be found.
 static std::filesystem::path GetWindowsFontsDir() {
   PWSTR fonts_dir = nullptr;
@@ -471,7 +478,7 @@ static std::string MatchFontconfigFont(FcPattern* pattern) {
 
 bool ImGuiDrawer::LoadSystemFont(ImGuiIO& io, ImFontConfig& font_config,
                                  float font_size) {
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_FONT_DIRECTORY)
   std::filesystem::path font_path = GetWindowsFontsDir();
   if (font_path.empty()) {
     return false;
@@ -518,7 +525,7 @@ bool ImGuiDrawer::LoadSystemFont(ImGuiIO& io, ImFontConfig& font_config,
 }
 
 void ImGuiDrawer::LoadJapaneseFont(ImGuiIO& io, float font_size) {
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_FONT_DIRECTORY)
   std::filesystem::path jp_font_path = GetWindowsFontsDir();
   if (jp_font_path.empty()) {
     return;
@@ -533,6 +540,16 @@ void ImGuiDrawer::LoadJapaneseFont(ImGuiIO& io, float font_size) {
   ImFontConfig jp_font_config = MakeCjkFontConfig();
   io.Fonts->AddFontFromFileTTF(xe::path_to_utf8(jp_font_path).c_str(),
                                font_size, &jp_font_config);
+#elif defined(XE_STORE_FONT_ASSET)
+  if (IsFontLoadable(xe::ui::embedded_font::MPLUS1p_Regular_ttf_data,
+                     xe::ui::embedded_font::MPLUS1p_Regular_ttf_size)) {
+    ImFontConfig jp_font_config = MakeCjkFontConfig();
+    jp_font_config.FontDataOwnedByAtlas = false;
+    io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(xe::ui::embedded_font::MPLUS1p_Regular_ttf_data),
+        static_cast<int>(xe::ui::embedded_font::MPLUS1p_Regular_ttf_size),
+        font_size, &jp_font_config);
+  }
 #elif XE_PLATFORM_LINUX
   if (IsFontLoadable(xe::ui::embedded_font::MPLUS1p_Regular_ttf_data,
                      xe::ui::embedded_font::MPLUS1p_Regular_ttf_size)) {

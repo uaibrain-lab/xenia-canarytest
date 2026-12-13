@@ -7,6 +7,7 @@
 #include <utility>
 #include "xenia/apu/xaudio2/xaudio2_audio_system.h"
 #include "xenia/emulator.h"
+#include "xenia/cpu/processor.h"
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
@@ -128,6 +129,10 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
       Shutdown();
       return {false, "Xenia setup/presenter failed: " +
                      std::to_string(static_cast<uint32_t>(status))};
+    }
+    if (!emulator_->processor() || !emulator_->processor()->stack_walker()) {
+      Shutdown();
+      return {false, "Native stack walker unavailable; safe shutdown not guaranteed."};
     }
     if (!window_.AttachPresenter(emulator_->graphics_system()->presenter())) {
       Shutdown();
