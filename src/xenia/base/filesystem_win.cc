@@ -218,7 +218,8 @@ class Win32FileHandle : public FileHandle {
     }
     return true;
   }
-  void Flush() override { FlushFileBuffers(handle_); }
+  void Flush() override { (void)FlushChecked(); }
+  bool FlushChecked() override { return FlushFileBuffers(handle_) != 0; }
 
  private:
   HANDLE handle_ = nullptr;

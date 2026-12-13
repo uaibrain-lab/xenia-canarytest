@@ -23,6 +23,7 @@
 #include "xenia/kernel/xboxkrnl/xboxkrnl_ob.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_threading.h"
 #include "xenia/kernel/xevent.h"
+#include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xmodule.h"
 #include "xenia/kernel/xnotifylistener.h"
 #include "xenia/kernel/xobject.h"
@@ -589,13 +590,21 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
           dispatch_thread_->set_can_debugger_suspend(true);
 
           auto global_lock = global_critical_region_.AcquireDeferred();
-          while (dispatch_thread_running_) {
+          for (;;) {
             global_lock.lock();
+            // For embedded shutdown, drain already accepted operations before
+            // letting the worker exit. Standalone retains its stop behavior.
+            if (!dispatch_thread_running_ &&
+                (!embedded_stop_requested() || dispatch_queue_.empty())) {
+              global_lock.unlock();
+              break;
+            }
             if (dispatch_queue_.empty()) {
               dispatch_cond_.wait(global_lock, [this]() {
                 return !dispatch_thread_running_ || !dispatch_queue_.empty();
               });
-              if (!dispatch_thread_running_) {
+              if (!dispatch_thread_running_ &&
+                  (!embedded_stop_requested() || dispatch_queue_.empty())) {
                 global_lock.unlock();
                 break;
               }
@@ -1004,8 +1013,24 @@ void KernelState::TerminateTitle() {
                         std::chrono::milliseconds(5000)) != threading::WaitResult::kSuccess)
       throw std::runtime_error("Embedded kernel dispatch did not exit");
     global_lock.lock();
-    dispatch_queue_.clear();
+    if (!dispatch_queue_.empty())
+      throw std::runtime_error("Embedded kernel dispatch queue not drained");
     dispatch_thread_.reset();
+
+    // Keep references alive while dropping the global lock for host I/O.
+    // Guest threads and deferred callbacks are joined before this point.
+    auto files = object_table_.GetObjectsByType<XFile>();
+    global_lock.unlock();
+    for (auto& file : files) {
+      using Access = xe::filesystem::FileAccess;
+      if (file->file_access() & (Access::kGenericWrite | Access::kFileWriteData |
+                                 Access::kFileAppendData)) {
+        if (file->Flush() != X_STATUS_SUCCESS)
+          throw std::runtime_error("Embedded writable guest file flush failed");
+      }
+    }
+    global_lock.lock();
+    files.clear();
   } else {
   // Standalone and guest-initiated termination retain the original path.
   for (auto it = threads_by_id_.begin(); it != threads_by_id_.end();) {

@@ -116,6 +116,8 @@ class FileHandle {
 
   // Flushes any pending write buffers to the underlying filesystem.
   virtual void Flush() = 0;
+  // Checked persistence for the guest flush and embedded shutdown paths.
+  virtual bool FlushChecked() { return false; }
 
  protected:
   explicit FileHandle(const std::filesystem::path& path) : path_(path) {}

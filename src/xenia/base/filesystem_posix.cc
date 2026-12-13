@@ -182,7 +182,8 @@ class PosixFileHandle : public FileHandle {
   bool SetLength(size_t length) override {
     return ftruncate(handle_, length) >= 0 ? true : false;
   }
-  void Flush() override { fsync(handle_); }
+  void Flush() override { (void)FlushChecked(); }
+  bool FlushChecked() override { return fsync(handle_) == 0; }
 
  private:
   int handle_ = -1;

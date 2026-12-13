@@ -336,6 +336,11 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
   return result;
 }
 
+X_STATUS XFile::Flush() {
+  std::lock_guard<std::mutex> lock(file_lock_);
+  return file_->Flush();
+}
+
 X_STATUS XFile::SetLength(size_t length) {
   std::lock_guard<std::mutex> lock(file_lock_);
   return file_->SetLength(length);
