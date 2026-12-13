@@ -311,6 +311,8 @@ void XThread::FreeStack() {
 }
 
 X_STATUS XThread::Create() {
+  if (is_guest_thread() && kernel_state()->embedded_stop_requested())
+    return X_STATUS_UNSUCCESSFUL;
   // Thread kernel object.
   if (!CreateNative<X_KTHREAD>()) {
     XELOGW("Unable to allocate thread object");

@@ -275,6 +275,26 @@ class KernelState {
   // Terminates a title: Unloads all modules, and kills all guest threads.
   // This DOES NOT RETURN if called from a guest thread!
   void TerminateTitle();
+  // Guest dashboard requests are delivered to the host, which owns teardown.
+  void RequestEmbeddedTitleExit() { embedded_exit_requested_.store(true); }
+  bool embedded_exit_requested() const { return embedded_exit_requested_.load(); }
+
+  // Guard host-worker entries into guest code. Shutdown closes admission and
+  // drains already executing callbacks before freeing title modules.
+  class GuestCallbackScope {
+   public:
+    explicit GuestCallbackScope(KernelState& kernel) : kernel_(kernel) {
+      kernel_.active_guest_callbacks_.fetch_add(1);
+      admitted_ = !kernel_.embedded_stop_requested_.load();
+    }
+    ~GuestCallbackScope() { kernel_.active_guest_callbacks_.fetch_sub(1); }
+    GuestCallbackScope(const GuestCallbackScope&) = delete;
+    GuestCallbackScope& operator=(const GuestCallbackScope&) = delete;
+    explicit operator bool() const { return admitted_; }
+   private:
+    KernelState& kernel_;
+    bool admitted_;
+  };
   bool EmbeddedWaitCancellationEnabled() const;
   bool embedded_stop_requested() const {
     return embedded_stop_requested_.load(std::memory_order_acquire);
@@ -407,6 +427,8 @@ class KernelState {
   uint32_t kernel_guest_globals_ = 0;
 
   std::atomic<bool> embedded_stop_requested_{false};
+  std::atomic<bool> embedded_exit_requested_{false};
+  std::atomic<uint32_t> active_guest_callbacks_{0};
   std::atomic<bool> dispatch_thread_running_;
   object_ref<XHostThread> dispatch_thread_;
   // The queued DPCs and the KPCRs they wait for, in the order they were queued.

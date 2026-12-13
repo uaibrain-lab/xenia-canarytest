@@ -967,7 +967,17 @@ void KernelState::TerminateTitle() {
   if (emulator_->embedded_host() && !XThread::IsInThread()) {
     // Publish cancellation before sampling native guest threads. Kernel waits
     // can now return through their normal C++ cleanup paths.
-    embedded_stop_requested_.store(true, std::memory_order_release);
+    embedded_stop_requested_.store(true);
+    global_lock.unlock();
+    // Keep guest threads alive while an already-admitted audio/interrupt
+    // callback finishes. Never hold the kernel lock while waiting for it.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (active_guest_callbacks_.load() != 0) {
+      if (std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error("Embedded guest callbacks did not quiesce");
+      xe::threading::Sleep(std::chrono::milliseconds(1));
+    }
+    global_lock.lock();
     for (;;) {
       const auto it = std::find_if(threads_by_id_.begin(), threads_by_id_.end(),
           [](const auto& entry) { return entry.second->is_guest_thread(); });
@@ -1016,6 +1026,10 @@ void KernelState::TerminateTitle() {
     if (!dispatch_queue_.empty())
       throw std::runtime_error("Embedded kernel dispatch queue not drained");
     dispatch_thread_.reset();
+    // No new guest thread may survive the stop/drain boundary.
+    if (std::any_of(threads_by_id_.begin(), threads_by_id_.end(),
+                    [](const auto& entry) { return entry.second->is_guest_thread(); }))
+      throw std::runtime_error("Guest thread registered during embedded shutdown");
 
     // Keep references alive while dropping the global lock for host I/O.
     // Guest threads and deferred callbacks are joined before this point.
@@ -1577,6 +1591,8 @@ bool KernelState::DequeueDpc(uint32_t dpc) {
 }
 
 void KernelState::RunQueuedDpcs(cpu::ppc::PPCContext* context) {
+  GuestCallbackScope callback(*this);
+  if (!callback) return;
   if (!queued_dpc_count_) {
     return;
   }
@@ -1594,6 +1610,7 @@ void KernelState::RunQueuedDpcs(cpu::ppc::PPCContext* context) {
   }
 
   while (true) {
+    if (embedded_stop_requested()) break;
     uint32_t dpc_ptr = 0;
     {
       auto global_lock = global_critical_region_.Acquire();
@@ -1634,6 +1651,8 @@ void KernelState::EmulateCPInterruptDPC(uint32_t interrupt_callback,
   if (!interrupt_callback) {
     return;
   }
+  GuestCallbackScope callback(*this);
+  if (!callback) return;
 
   auto thread = kernel::XThread::GetCurrentThread();
   assert_not_null(thread);

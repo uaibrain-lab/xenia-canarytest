@@ -183,6 +183,8 @@ void AudioSystem::WorkerThreadMain() {
         continue;
       }
 
+      kernel::KernelState::GuestCallbackScope callback(*kernel::kernel_state());
+      if (!callback) continue;
       SCOPE_profile_cpu_i("apu", "xe::apu::AudioSystem->client_callback");
       uint64_t args[] = {client_callback_arg};
       processor_->Execute(worker_thread_->thread_state(), client_callback, args,

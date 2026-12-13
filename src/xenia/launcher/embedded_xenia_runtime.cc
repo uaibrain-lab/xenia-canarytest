@@ -15,6 +15,7 @@
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
+#include "xenia/kernel/kernel_state.h"
 #include "xenia/hid/xinput/xinput_input_driver.h"
 #include "xenia/launcher/game_upload_contract.h"
 #include "xenia/ui/graphics_provider.h"
@@ -291,6 +292,9 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   context_.Pump();
   if (!backend_) return XeniaBackend::SessionState::kIdle;
   window_.Tick(width, height, focused);
+  if (emulator_ && emulator_->kernel_state() &&
+      emulator_->kernel_state()->embedded_exit_requested())
+    return XeniaBackend::SessionState::kStopped;
   // Report natural exit without terminating remaining guest threads on the UI.
   // The ABI release call owns that cleanup and must precede host restoration.
   return backend_->PollSession(false);

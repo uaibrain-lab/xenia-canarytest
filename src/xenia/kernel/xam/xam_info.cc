@@ -480,6 +480,11 @@ dword_result_t XamLoaderGetLaunchData_entry(lpvoid_t buffer_ptr,
 DECLARE_XAM_EXPORT1(XamLoaderGetLaunchData, kNone, kSketchy);
 
 void XamLoaderLaunchTitle_entry(lpstring_t raw_name_ptr, dword_t flags) {
+  if (kernel_state()->EmbeddedWaitCancellationEnabled()) {
+    // The single-app host returns to its library instead of restarting the process.
+    kernel_state()->RequestEmbeddedTitleExit();
+    return;
+  }
   auto xam = kernel_state()->GetKernelModule<XamModule>("xam.xex");
 
   auto& loader_data = xam->loader_data();
@@ -530,6 +535,10 @@ void XamLoaderLaunchTitle_entry(lpstring_t raw_name_ptr, dword_t flags) {
 DECLARE_XAM_EXPORT1(XamLoaderLaunchTitle, kNone, kSketchy);
 
 void XamLoaderTerminateTitle_entry() {
+  if (kernel_state()->EmbeddedWaitCancellationEnabled()) {
+    kernel_state()->RequestEmbeddedTitleExit();
+    return;
+  }
   std::string title = "Title terminated";
   std::string message = "Game requested exit to dashboard.";
   assert_always("Game requested exit to dashboard via XamLoaderTerminateTitle");

@@ -316,7 +316,7 @@ void GraphicsSystem::Shutdown() {
   if (command_processor_) {
     EndTracing();
     command_processor_->Shutdown();
-    command_processor_.reset();
+    // Vblank still references the command processor until its worker joins.
   }
 
   if (frame_limiter_worker_thread_) {
@@ -324,6 +324,7 @@ void GraphicsSystem::Shutdown() {
     frame_limiter_worker_thread_->Wait(0, 0, 0, nullptr);
     frame_limiter_worker_thread_.reset();
   }
+  command_processor_.reset();
 
   if (presenter_) {
     if (app_context_) {
