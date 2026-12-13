@@ -263,7 +263,15 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
     auto result = RunWithUIPump(context_, [&]() {
       return backend_->Launch(request);
     });
-    if (!result.started) Shutdown();
+    if (!result.started) {
+      Shutdown();
+      return result;
+    }
+    // Title config callbacks may change the presenter policy during launch.
+    if (!SetDisplay(display_effect_, display_sharpness_, display_flags_)) {
+      Shutdown();
+      return {false, "Xenia title display policy rejected."};
+    }
     return result;
   } catch (const std::exception& error) {
     Shutdown();
