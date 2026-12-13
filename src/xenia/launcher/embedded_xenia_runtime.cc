@@ -12,7 +12,7 @@
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
-#include "xenia/hid/xinput/xinput_hid.h"
+#include "xenia/hid/xinput/xinput_input_driver.h"
 #include "xenia/launcher/game_upload_contract.h"
 #include "xenia/ui/graphics_provider.h"
 #include "xenia/ui/immediate_drawer.h"
@@ -169,11 +169,13 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
     if (!window_.Open()) return {false, "Cannot open borrowed CoreWindow."};
     // InputSystem::Setup does not initialize individual drivers. Prepare the
     // real driver before creating the guest and fail instead of using nop HID.
-    auto driver = hid::xinput::Create(&window_, 0);
+    auto driver = std::make_unique<hid::xinput::XInputInputDriver>(&window_, 0);
     if (!driver || driver->Setup() != X_STATUS_SUCCESS) {
       Shutdown();
       return {false, "XInput initialization failed."};
     }
+    driver->SetEmbeddedControls(control_flags_, deadzone_, sensitivity_, rumble_);
+    input_driver_ = driver.get();
     emulator_ = std::make_unique<Emulator>(
         std::filesystem::path{}, storage_root_, content, cache, true);
     const X_STATUS status = RunWithUIPump(context_, [&]() {
@@ -228,12 +230,24 @@ XeniaBackend::SessionState EmbeddedXeniaRuntime::Tick(
   return backend_->PollSession(false);
 }
 
+bool EmbeddedXeniaRuntime::SetControls(uint32_t flags, uint32_t deadzone,
+                                       uint32_t sensitivity, uint32_t rumble) {
+  if (!context_.IsInUIThread() || released_ || flags > 7 || deadzone > 30 ||
+      sensitivity < 50 || sensitivity > 200 || rumble > 200) return false;
+  control_flags_ = flags; deadzone_ = deadzone;
+  sensitivity_ = sensitivity; rumble_ = rumble;
+  if (used_ && input_driver_ && backend_)
+    input_driver_->SetEmbeddedControls(flags, deadzone, sensitivity, rumble);
+  return true;
+}
+
 bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
   if (!context_.IsInUIThread() || released_ || !backend_ || !emulator_)
     return false;
   if (backend_->PollSession(false) != XeniaBackend::SessionState::kRunning)
     return false;
   if (paused) {
+    if (input_driver_) input_driver_->SetEmbeddedInputBlocked(true);
     if (host_paused_ || emulator_->is_paused()) return true;
     // Pause waits for graphics/audio/guest threads. Service UI work while
     // they quiesce, as in setup and termination.
@@ -243,12 +257,17 @@ bool EmbeddedXeniaRuntime::SetHostPaused(bool paused) {
       return host_paused_;
     });
   }
-  if (!host_paused_) return true;
-  return RunWithUIPump(context_, [this]() {
+  if (!host_paused_) {
+    if (input_driver_) input_driver_->SetEmbeddedInputBlocked(false);
+    return true;
+  }
+  const bool resumed = RunWithUIPump(context_, [this]() {
     emulator_->Resume();
     host_paused_ = emulator_->is_paused();
     return !host_paused_;
   });
+  if (resumed && input_driver_) input_driver_->SetEmbeddedInputBlocked(false);
+  return resumed;
 }
 
 bool EmbeddedXeniaRuntime::SetMenuImage(const uint8_t* rgba, uint32_t width,
@@ -364,6 +383,7 @@ void EmbeddedXeniaRuntime::ReleaseRuntime() {
   window_.RequestClose();
   drain();
   backend_.reset();
+  input_driver_ = nullptr;
   emulator_.reset();
   host_paused_ = false;
   if (frame_limit_overridden_) {
@@ -434,6 +454,16 @@ __declspec(dllexport) int uaibrain_xenia_core_set_paused_v1(
   } catch (...) {
     return 0;
   }
+}
+
+__declspec(dllexport) int uaibrain_xenia_core_set_controls_v1(
+    void* handle, uint32_t flags, uint32_t deadzone,
+    uint32_t sensitivity, uint32_t rumble) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetControls(flags, deadzone, sensitivity, rumble) ? 1 : 0;
+  } catch (...) { return 0; }
 }
 
 // Host pixels are copied into an upload buffer before return. Null + zero
