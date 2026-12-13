@@ -1030,6 +1030,7 @@ class Presenter {
   // On Windows, the ticks are the vertical blanking intervals of the display.
   // Elsewhere, a timer is used.
 #if XE_PLATFORM_WIN32
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
   static Microsoft::WRL::ComPtr<IDXGIOutput> GetDXGIOutputForMonitor(
       IDXGIFactory1* factory, HMONITOR monitor);
   bool AreDXGIUITicksWaitable(
@@ -1083,6 +1084,7 @@ class Presenter {
 
   // Accessible only from the UI thread.
   std::chrono::steady_clock::time_point ui_tick_next_time_;
+#endif  // desktop
 #endif  // XE_PLATFORM
 };
 

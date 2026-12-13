@@ -90,6 +90,22 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Include helpers
 include(cmake/XeniaHelpers.cmake)
 
+# The embedded build does not run the standalone premake version generator.
+if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore" AND XENIA_BUILD_EMBEDDED_UWP)
+  find_package(Git REQUIRED)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" OUTPUT_VARIABLE _xe_commit
+    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" show -s --format=%cs HEAD
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" OUTPUT_VARIABLE _xe_date
+    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT _xe_commit MATCHES "^[0-9a-fA-F]+$" OR NOT _xe_date MATCHES "^[0-9-]+$")
+    message(FATAL_ERROR "Invalid embedded revision metadata")
+  endif()
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/version.h" CONTENT
+    "#pragma once\n#define XE_BUILD_BRANCH \"embedded-uwp\"\n#define XE_BUILD_COMMIT_SHORT \"@_xe_commit@\"\n#define XE_BUILD_DATE \"@_xe_date@\"\n" @ONLY)
+endif()
+
 # Global include directories (these apply to all targets via directory scope)
 include_directories(
   ${PROJECT_SOURCE_DIR}

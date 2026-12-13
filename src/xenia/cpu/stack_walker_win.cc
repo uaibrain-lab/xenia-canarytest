@@ -21,6 +21,125 @@
 DEFINE_bool(debug_symbol_loader, false,
             "Enable dbghelp debug logging and validation.", "CPU");
 
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#include <algorithm>
+#include <cstring>
+
+XE_NTDLL_IMPORT(RtlLookupFunctionEntry, cls_UwpLookupFunction, uwp_lookup);
+XE_NTDLL_IMPORT(RtlVirtualUnwind, cls_UwpVirtualUnwind, uwp_unwind);
+XE_NTDLL_IMPORT(NtReadVirtualMemory, cls_UwpReadMemory, uwp_read);
+
+namespace xe::cpu {
+namespace {
+class StoreStackWalker final : public StackWalker {
+ public:
+  explicit StoreStackWalker(backend::CodeCache* cache) : cache_(cache) {}
+  size_t CaptureStackTrace(uint64_t* pcs, size_t offset, size_t count,
+                           uint64_t* hash) override {
+    ULONG native_hash = 0;
+    if (hash) *hash = 0;
+    if (!pcs || !count || offset >= UINT16_MAX - 1) return 0;
+    const auto skip = static_cast<DWORD>(offset + 1);
+    const auto take = static_cast<DWORD>(std::min<size_t>(count, UINT16_MAX - skip));
+    const auto captured = CaptureStackBackTrace(skip, take,
+        reinterpret_cast<PVOID*>(pcs), &native_hash);
+    if (hash) *hash = native_hash;
+    return captured;
+  }
+
+  size_t CaptureStackTrace(void* handle, uint64_t* pcs, size_t offset,
+                           size_t count, const HostThreadContext* in,
+                           HostThreadContext* out, uint64_t* hash) override {
+    if (hash) *hash = 0;
+    if (!pcs || !count || !uwp_lookup || !uwp_unwind || !uwp_read) return 0;
+    CONTEXT context{};
+    context.ContextFlags = CONTEXT_FULL;
+    if (in) {
+      context.Rip = in->rip;
+      context.EFlags = in->eflags;
+      std::memcpy(&context.Rax, in->int_registers, sizeof(in->int_registers));
+      std::memcpy(&context.Xmm0, in->xmm_registers, sizeof(in->xmm_registers));
+    } else if (!GetThreadContext(handle, &context)) {
+      return 0;
+    }
+    if (out) {
+      out->rip = context.Rip;
+      out->eflags = context.EFlags;
+      std::memcpy(out->int_registers, &context.Rax, sizeof(out->int_registers));
+      std::memcpy(out->xmm_registers, &context.Xmm0, sizeof(out->xmm_registers));
+    }
+    size_t captured = 0, seen = 0;
+    uint64_t digest = 14695981039346656037ull;
+    while (context.Rip && captured < count && seen < 4096) {
+      const DWORD64 pc = context.Rip, sp = context.Rsp;
+      if (seen++ >= offset) {
+        pcs[captured++] = pc;
+        digest = (digest ^ pc) * 1099511628211ull;
+      }
+      DWORD64 base = 0;
+      PRUNTIME_FUNCTION entry = nullptr;
+      if (pc >= cache_->execute_base_address() &&
+          pc - cache_->execute_base_address() < cache_->total_size()) {
+        base = cache_->execute_base_address();
+        entry = static_cast<PRUNTIME_FUNCTION>(cache_->LookupUnwindInfo(pc));
+      } else {
+        entry = uwp_lookup.invoke<PRUNTIME_FUNCTION>(
+            pc, &base, static_cast<PUNWIND_HISTORY_TABLE>(nullptr));
+      }
+      if (entry) {
+        PVOID handler_data = nullptr;
+        DWORD64 establisher = 0;
+        uwp_unwind.invoke<PVOID>(DWORD(UNW_FLAG_NHANDLER), base, pc, entry,
+            &context, &handler_data, &establisher,
+            static_cast<PKNONVOLATILE_CONTEXT_POINTERS>(nullptr));
+      } else {
+        // A leaf function has no unwind record. Read only our own stack.
+        SIZE_T read = 0;
+        DWORD64 ret = 0;
+        const auto status = uwp_read.invoke<LONG>(GetCurrentProcess(),
+            reinterpret_cast<PVOID>(sp), &ret, SIZE_T(sizeof(ret)), &read);
+        if (status < 0 || read != sizeof(ret)) break;
+        context.Rip = ret;
+        context.Rsp += sizeof(ret);
+      }
+      if (context.Rsp < sp || (context.Rsp == sp && context.Rip == pc)) break;
+    }
+    if (hash && captured) *hash = digest;
+    return captured;
+  }
+
+  bool ResolveStack(uint64_t* pcs, StackFrame* frames, size_t count) override {
+    for (size_t i = 0; i < count; ++i) {
+      auto& frame = frames[i];
+      std::memset(&frame, 0, sizeof(frame));
+      frame.host_pc = pcs[i];
+      if (pcs[i] >= cache_->execute_base_address() &&
+          pcs[i] - cache_->execute_base_address() < cache_->total_size()) {
+        frame.type = StackFrame::Type::kGuest;
+        auto* fn = cache_->LookupFunction(pcs[i]);
+        frame.guest_symbol.function = fn;
+        if (fn && fn->is_guest())
+          frame.guest_pc = fn->MapMachineCodeToGuestAddress(pcs[i]);
+      } else {
+        frame.type = StackFrame::Type::kHost;
+        frame.host_symbol.address = pcs[i];
+      }
+    }
+    return true;
+  }
+ private:
+  backend::CodeCache* cache_;
+};
+}  // namespace
+std::unique_ptr<StackWalker> StackWalker::Create(backend::CodeCache* cache) {
+  if (!cache || !uwp_lookup || !uwp_unwind || !uwp_read) {
+    XELOGE("Native Store stack unwinding unavailable");
+    return nullptr;
+  }
+  return std::make_unique<StoreStackWalker>(cache);
+}
+}  // namespace xe::cpu
+#else
 // Must be included after platform_win.h:
 #pragma warning(push)
 #pragma warning(disable : 4091)
@@ -352,3 +471,5 @@ std::unique_ptr<StackWalker> StackWalker::Create(
 
 }  // namespace cpu
 }  // namespace xe
+
+#endif  // WINAPI_PARTITION_DESKTOP

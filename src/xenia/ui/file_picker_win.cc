@@ -10,6 +10,8 @@
 #include "xenia/base/assert.h"
 #include "xenia/base/platform_win.h"
 #include "xenia/base/string.h"
+#include "xenia/base/platform_win.h"
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/window_win.h"
 
@@ -282,3 +284,84 @@ bool Win32FilePicker::Show(Window* parent_window) {
 
 }  // namespace ui
 }  // namespace xe
+
+#else
+#include "xenia/ui/file_picker.h"
+#include "xenia/base/logging.h"
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Pickers.h>
+#include <winrt/Windows.UI.Core.h>
+#include <chrono>
+#include <thread>
+
+namespace xe::ui {
+namespace {
+template <typename Op>
+auto AwaitPicker(const Op& op) {
+  using namespace winrt::Windows::Foundation;
+  using namespace winrt::Windows::UI::Core;
+  auto dispatcher = CoreWindow::GetForCurrentThread().Dispatcher();
+  while (op.Status() == AsyncStatus::Started) {
+    dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+  }
+  return op.GetResults();
+}
+
+class StoreFilePicker final : public FilePicker {
+ public:
+  bool Show(Window* parent) override {
+    using namespace winrt::Windows::Storage::Pickers;
+    using namespace winrt::Windows::UI::Core;
+    set_selected_files({});
+    if (!CoreWindow::GetForCurrentThread() ||
+        (parent && !parent->app_context().IsInUIThread())) return false;
+    try {
+      std::vector<std::filesystem::path> paths;
+      const auto add = [&paths](const auto& item) {
+        if (item && !item.Path().empty()) paths.emplace_back(item.Path().c_str());
+      };
+      if (type() == Type::kDirectory) {
+        if (mode() != Mode::kOpen) return false;
+        FolderPicker picker;
+        picker.FileTypeFilter().Append(L"*");
+        add(AwaitPicker(picker.PickSingleFolderAsync()));
+      } else if (mode() == Mode::kSave) {
+        FileSavePicker picker;
+        auto ext = default_extension();
+        if (ext.empty()) ext = "bin";
+        if (ext.front() != '.') ext.insert(ext.begin(), '.');
+        auto types = winrt::single_threaded_vector<winrt::hstring>();
+        types.Append(winrt::to_hstring(ext));
+        picker.FileTypeChoices().Insert(L"File", types);
+        if (!file_name().empty()) picker.SuggestedFileName(winrt::to_hstring(file_name()));
+        add(AwaitPicker(picker.PickSaveFileAsync()));
+      } else {
+        FileOpenPicker picker;
+        // Wildcard preserves all existing Xenia container types; the caller
+        // validates the selected content format before mounting it.
+        picker.FileTypeFilter().Append(L"*");
+        if (multi_selection()) {
+          auto files = AwaitPicker(picker.PickMultipleFilesAsync());
+          if (files) for (const auto& file : files) add(file);
+        } else {
+          add(AwaitPicker(picker.PickSingleFileAsync()));
+        }
+      }
+      if (paths.empty()) return false;
+      set_selected_files(std::move(paths));
+      return true;
+    } catch (...) {
+      XELOGW("Store file picker cancelled or unavailable");
+      return false;
+    }
+  }
+};
+}  // namespace
+std::unique_ptr<FilePicker> FilePicker::Create() {
+  return std::make_unique<StoreFilePicker>();
+}
+}  // namespace xe::ui
+#endif

@@ -16,7 +16,10 @@
 #include "xenia/ui/window.h"
 
 #if XE_PLATFORM_WIN32
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include "xenia/ui/window_win.h"
+#define XE_DESKTOP_MONITOR_TICKS 1
+#endif
 #endif
 
 // On Windows, InvalidateRect causes WM_PAINT to be sent quite quickly, so
@@ -86,7 +89,7 @@ Presenter::~Presenter() {
   // it if needed.
   assert_false(is_executing_ui_drawers_);
 
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   if (dxgi_ui_tick_thread_.joinable()) {
     {
       std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
@@ -607,7 +610,7 @@ void Presenter::RequestUIPaintFromUIThread() {
 
 bool Presenter::InitializeCommonSurfaceIndependent() {
   // Initialize UI frame rate limiting.
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   dxgi_ui_tick_thread_ = std::thread(&Presenter::DXGIUITickThread, this);
 #endif  // XE_PLATFORM
 
@@ -1321,7 +1324,7 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(
   // surface, the existence of `surface_` (which implies that `window_` exists
   // too) must be the condition for a non-null monitor, not just the existence
   // of `window_`.
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   HMONITOR surface_new_win32_monitor = nullptr;
   if (surface_) {
     HWND hwnd = static_cast<const Win32Window*>(window_)->hwnd();
@@ -1380,7 +1383,7 @@ bool Presenter::InSurfaceOnMonitorFromUIThread() const {
   if (!surface_) {
     return false;
   }
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   return surface_win32_monitor_ != nullptr;
 #else
   return true;
@@ -1455,7 +1458,7 @@ void Presenter::HandleUIDrawersChangeFromUIThread(bool drawers_were_empty) {
 }
 
 void Presenter::UpdateUITicksNeededFromUIThread() {
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   bool new_needed = AreUITicksNeededFromUIThread();
   if (dxgi_ui_ticks_needed_ == new_needed) {
     return;
@@ -1499,14 +1502,14 @@ bool Presenter::WaitForGuestOutputRefreshFromUIThread() {
 
 void Presenter::WaitForUITickFromUIThread() {
   if (!ui_drawers_.empty() && WaitForGuestOutputRefreshFromUIThread()) {
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
     // The forced tick, if there was one, has been satisfied.
     std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
     dxgi_ui_tick_force_requested_ = false;
 #endif  // XE_PLATFORM
     return;
   }
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   if (!AreUITicksNeededFromUIThread()) {
     return;
   }
@@ -1556,13 +1559,13 @@ void Presenter::ForceUIThreadPaintTick() {
     guest_output_refresh_wait_force_requested_ = true;
   }
   guest_output_refresh_wait_condition_.notify_all();
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
   std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
   dxgi_ui_tick_force_requested_ = true;
 #endif  // XE_PLATFORM
 }
 
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_MONITOR_TICKS)
 Microsoft::WRL::ComPtr<IDXGIOutput> Presenter::GetDXGIOutputForMonitor(
     IDXGIFactory1* factory, HMONITOR monitor) {
   Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;

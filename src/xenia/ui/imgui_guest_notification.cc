@@ -15,7 +15,11 @@
 #include "xenia/ui/imgui_notification.h"
 
 #if XE_PLATFORM_WIN32
+#include "xenia/base/platform_win.h"
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <playsoundapi.h>
+#define XE_DESKTOP_NOTIFICATION_SOUND 1
+#endif
 #endif
 
 DEFINE_string(notification_sound_path, "",
@@ -46,7 +50,7 @@ void ImGuiGuestNotification::UpdateNotificationState() {
       // TODO(Gliniak): Implement delayed notifications.
       current_stage_ = NotificationStage::FazeIn;
       notification_draw_progress_ = 0.2f;
-#if XE_PLATFORM_WIN32
+#if defined(XE_DESKTOP_NOTIFICATION_SOUND)
       if (!cvars::notification_sound_path.empty()) {
         auto notification_sound_path = cvars::notification_sound_path;
         if (std::filesystem::exists(notification_sound_path)) {
