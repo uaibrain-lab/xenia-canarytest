@@ -248,6 +248,7 @@ bool CommandProcessor::JoinEmbeddedStop() {
   if (!worker_thread_) return true;
   if (threading::Wait(worker_thread_->thread(), false, std::chrono::seconds(5)) !=
       threading::WaitResult::kSuccess) return false;
+  if (embedded_shutdown_failed_.load()) return false;
   worker_thread_.reset();
   return true;
 }

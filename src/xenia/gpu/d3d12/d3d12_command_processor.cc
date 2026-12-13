@@ -1683,7 +1683,21 @@ bool D3D12CommandProcessor::SetupContext() {
 }
 
 void D3D12CommandProcessor::ShutdownContext() {
-  AwaitAllQueueOperationsCompletion();
+  if (embedded_stopping_.load()) {
+    // Complete the open submission while the worker still owns its state.
+    // CheckSubmissionCompletion may log and ignore individual failures, so
+    // require an independent final queue fence before releasing anything.
+    if (!AwaitAllQueueOperationsCompletion() || submission_open_ ||
+        !ui::d3d12::D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
+            GetD3D12Provider().GetDevice(), GetD3D12Provider().GetDirectQueue(),
+            std::chrono::milliseconds(2000))) {
+      embedded_shutdown_failed_.store(true);
+      XELOGE("Retaining embedded D3D12 context after failed shutdown barrier");
+      return;
+    }
+  } else {
+    AwaitAllQueueOperationsCompletion();
+  }
 
   for (auto& pair : readback_buffers_) {
     ui::d3d12::util::ReleaseAndNull(pair.second.buffers[0]);

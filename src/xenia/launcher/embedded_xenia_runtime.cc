@@ -19,6 +19,8 @@
 #include "xenia/hid/xinput/xinput_input_driver.h"
 #include "xenia/launcher/game_upload_contract.h"
 #include "xenia/ui/graphics_provider.h"
+#include "xenia/ui/d3d12/d3d12_provider.h"
+#include "xenia/ui/d3d12/d3d12_gpu_completion_timeline.h"
 #include "xenia/ui/immediate_drawer.h"
 
 namespace xe::launcher {
@@ -389,15 +391,14 @@ bool EmbeddedXeniaRuntime::Shutdown() {
   // The C ABI calls Shutdown before delete; the destructor must not drain
   // callbacks a second time after the guest and its window were released.
   if (released_) return true;
-  menu_overlay_.reset();
-  menu_backdrop_ = {};
+  // Keep menu GPU resources alive until the command worker and queue are idle.
   if (emulator_) {
     // Stop physical vibration before waking a paused title for termination.
     // The input driver remains blocked until its destructor.
     if (input_driver_ && backend_) input_driver_->SetEmbeddedInputBlocked(true);
     // GPU/audio workers must be awake before kernel safe-point processing
     // and destructor joins. A host-owned pause is ours to balance.
-    if (host_paused_) {
+    if (host_paused_ || emulator_->is_paused()) {
       RunWithUIPump(context_, [this]() {
         emulator_->Resume();
         host_paused_ = false;
@@ -421,15 +422,23 @@ bool EmbeddedXeniaRuntime::Shutdown() {
     if (state == Emulator::TitleThreadState::kRunning ||
         state == Emulator::TitleThreadState::kWaitFailed)
       return false;
-    // A guest-originated debugger pause may remain after the title exits.
-    // Resume its host workers only after guest termination, before joining.
-    if (emulator_->is_paused()) {
-      RunWithUIPump(context_, [this]() {
-        emulator_->Resume();
-        return true;
-      }, false);
+    if (auto* graphics = emulator_->graphics_system()) {
+      // Also cover a partial boot that initialized graphics before title_id.
+      if (!RunWithUIPump(context_, [graphics]() {
+            return graphics->QuiesceEmbeddedWorkers();
+          }, false)) return false;
+      context_.ExecutePendingFunctionsFromUIThread();
+      if (auto* provider = graphics->provider()) {
+        // This runtime creates only the D3D12 graphics provider.
+        auto* d3d12 = static_cast<ui::d3d12::D3D12Provider*>(provider);
+        if (!ui::d3d12::D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
+                d3d12->GetDevice(), d3d12->GetDirectQueue(),
+                std::chrono::milliseconds(2000))) return false;
+      }
     }
   }
+  menu_overlay_.reset();
+  menu_backdrop_ = {};
   ReleaseRuntime();
   released_ = true;
   return true;

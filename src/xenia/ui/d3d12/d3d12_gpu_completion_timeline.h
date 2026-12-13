@@ -10,6 +10,7 @@
 #ifndef XENIA_UI_D3D12_D3D12_GPU_COMPLETION_TIMELINE_H_
 #define XENIA_UI_D3D12_D3D12_GPU_COMPLETION_TIMELINE_H_
 
+#include <chrono>
 #include <memory>
 
 #include "xenia/ui/d3d12/d3d12_api.h"
@@ -23,6 +24,11 @@ class D3D12GPUCompletionTimeline : public GPUCompletionTimeline {
  public:
   static std::unique_ptr<D3D12GPUCompletionTimeline> Create(
       ID3D12Device* device);
+
+  // Explicit shutdown barrier, independent of previously failed signals.
+  // False never authorizes freeing resources submitted to the queue.
+  static bool AwaitQueueIdleFor(ID3D12Device* device, ID3D12CommandQueue* queue,
+                                std::chrono::milliseconds timeout);
 
   D3D12GPUCompletionTimeline(const D3D12GPUCompletionTimeline&) = delete;
   D3D12GPUCompletionTimeline& operator=(const D3D12GPUCompletionTimeline&) =

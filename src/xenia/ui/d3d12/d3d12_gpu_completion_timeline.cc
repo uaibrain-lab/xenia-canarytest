@@ -10,6 +10,7 @@
 #include "xenia/ui/d3d12/d3d12_gpu_completion_timeline.h"
 
 #include <utility>
+#include "xenia/base/threading.h"
 
 #include "xenia/base/logging.h"
 
@@ -29,6 +30,33 @@ std::unique_ptr<D3D12GPUCompletionTimeline> D3D12GPUCompletionTimeline::Create(
   }
   return std::unique_ptr<D3D12GPUCompletionTimeline>(
       new D3D12GPUCompletionTimeline(fence.Get()));
+}
+
+bool D3D12GPUCompletionTimeline::AwaitQueueIdleFor(
+    ID3D12Device* device, ID3D12CommandQueue* queue,
+    std::chrono::milliseconds timeout) {
+  if (!device || !queue) return false;
+  Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+  if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) ||
+      FAILED(queue->Signal(fence.Get(), 1))) {
+    XELOGE("Embedded D3D12 queue barrier could not be submitted");
+    return false;
+  }
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  for (;;) {
+    const auto completed = fence->GetCompletedValue();
+    if (completed == UINT64_MAX || FAILED(device->GetDeviceRemovedReason())) {
+      XELOGE("Embedded D3D12 device lost during queue barrier");
+      return false;
+    }
+    if (completed >= 1) return true;
+    if (std::chrono::steady_clock::now() >= deadline) {
+      XELOGE("Embedded D3D12 queue barrier timed out");
+      return false;
+    }
+    // Polling avoids a fence event registration outliving a timed-out wait.
+    xe::threading::Sleep(std::chrono::milliseconds(1));
+  }
 }
 
 D3D12GPUCompletionTimeline::~D3D12GPUCompletionTimeline() {

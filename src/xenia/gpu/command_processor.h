@@ -606,6 +606,7 @@ class CommandProcessor {
 
   std::atomic<bool> worker_running_;
   std::atomic<bool> embedded_stopping_{false};
+  std::atomic<bool> embedded_shutdown_failed_{false};
   kernel::object_ref<kernel::XHostThread> worker_thread_;
 
   std::queue<std::function<void()>> pending_fns_;
