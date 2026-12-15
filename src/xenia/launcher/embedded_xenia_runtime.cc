@@ -7,6 +7,7 @@
 #include <utility>
 #include "xenia/apu/xaudio2/xaudio2_audio_system.h"
 #include "xenia/emulator.h"
+#include "xenia/kernel/kernel_state.h"
 #include "xenia/gpu/d3d12/d3d12_graphics_system.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
@@ -139,6 +140,31 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
       Shutdown();
       return {false, "Xenia presenter cannot attach to the host CoreWindow."};
     }
+    // Setup has loaded the actual signed-in profiles. Never infer an account
+    // from a gamertag or the first achievement event.
+    if (achievement_admission_) {
+      uint64_t xuid = 0;
+      unsigned signed_in = 0;
+      try {
+        auto* state = emulator_->kernel_state();
+        auto* xam = state ? state->xam_state() : nullptr;
+        auto* profiles = xam ? xam->profile_manager() : nullptr;
+        if (profiles) {
+          for (uint8_t slot = 0; slot < XUserMaxUserCount; ++slot) {
+            if (auto* profile = profiles->GetProfile(slot)) {
+              ++signed_in;
+              xuid = profile->xuid();
+            }
+          }
+        }
+        if (signed_in != 1 || !xuid ||
+            achievement_admission_(achievement_admission_context_, xuid) != 1) {
+          kernel::xam::arara_achievement::Clear(this);
+        }
+      } catch (...) {
+        kernel::xam::arara_achievement::Clear(this);
+      }
+    }
     backend_ = std::make_unique<XeniaBackend>(emulator_.get());
     // Mount and inspect the title on a worker. CompleteLaunch explicitly
     // dispatches its UI-affine portion back through the app context.
@@ -256,6 +282,19 @@ __declspec(dllexport) int uaibrain_xenia_core_set_achievement_sink_v1(
   try {
     return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
                ->SetAchievementSink(sink, context) ? 1 : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// Optional pre-guest admission extension; old hosts retain their ABI.
+__declspec(dllexport) int uaibrain_xenia_core_set_achievement_admission_v1(
+    void* handle, xe::launcher::EmbeddedXeniaRuntime::AchievementAdmission callback,
+    void* context) noexcept {
+  if (!handle || !callback) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+               ->SetAchievementAdmission(callback, context) ? 1 : 0;
   } catch (...) {
     return 0;
   }
