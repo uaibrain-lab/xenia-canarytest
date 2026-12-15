@@ -25,6 +25,15 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   bool Shutdown();
   // Pre-boot only: 0 = engine default, 30 or 60 = guest frame pacing.
   bool SetFrameLimit(uint32_t fps);
+  // Optional pre-guest admission; zero XUID means no unique signed-in account.
+  // Callback must not reenter the engine; rejection never blocks guest boot.
+  using AchievementAdmission = int (*)(void*, uint64_t);
+  bool SetAchievementAdmission(AchievementAdmission callback, void* ctx) {
+    if (!context_.IsInUIThread() || used_ || released_ || !callback) return false;
+    achievement_admission_ = callback;
+    achievement_admission_context_ = ctx;
+    return true;
+  }
   bool SetAchievementSink(kernel::xam::arara_achievement::Sink sink, void* ctx);
 
  private:
@@ -34,6 +43,8 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   std::filesystem::path storage_root_;
   std::unique_ptr<Emulator> emulator_;
   std::unique_ptr<XeniaBackend> backend_;
+  AchievementAdmission achievement_admission_ = nullptr;
+  void* achievement_admission_context_ = nullptr;
   bool frame_limit_overridden_ = false;
   bool used_ = false;
   bool released_ = false;
