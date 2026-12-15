@@ -18,6 +18,7 @@
 #include "xenia/hid/input_driver.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/hid/xinput/xinput_input_driver.h"
+#include "xenia/launcher/embedded_ui_drain.h"
 #include "xenia/launcher/game_upload_contract.h"
 #include "xenia/ui/graphics_provider.h"
 #include "xenia/ui/d3d12/d3d12_provider.h"
@@ -439,7 +440,11 @@ bool EmbeddedXeniaRuntime::Shutdown() {
       if (!RunWithUIPump(context_, [graphics]() {
             return graphics->QuiesceEmbeddedWorkers();
           }, false)) return false;
-      context_.ExecutePendingFunctionsFromUIThread();
+      // A failed deferred callback must not skip the queue-idle gate. Later
+      // cleanup callbacks must run while the guest graphics objects are alive.
+      if (!DrainEmbeddedUIForShutdown(context_)) {
+        XELOGW("Xenia: deferred UI callback failed before GPU idle check");
+      }
       if (auto* provider = graphics->provider()) {
         // This runtime creates only the D3D12 graphics provider.
         auto* d3d12 = static_cast<ui::d3d12::D3D12Provider*>(provider);
@@ -462,17 +467,9 @@ bool EmbeddedXeniaRuntime::Shutdown() {
 }
 
 void EmbeddedXeniaRuntime::ReleaseRuntime() {
-  // A deferred function is removed from the queue before invocation. Retry
-  // draining after a callback exception so later callbacks run while their
-  // referenced objects are still alive. Do not suppress presenter/close errors.
   const auto drain = [this]() {
-    for (;;) {
-      try {
-        context_.ExecutePendingFunctionsFromUIThread();
-        return;
-      } catch (...) {
-        // Continue with the remaining queued functions.
-      }
+    if (!DrainEmbeddedUIForShutdown(context_)) {
+      XELOGW("Xenia: deferred UI callback failed during release");
     }
   };
   drain();
