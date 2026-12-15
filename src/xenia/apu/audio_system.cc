@@ -182,7 +182,9 @@ void AudioSystem::WorkerThreadMain() {
         continue;
       }
 
-      kernel::KernelState::GuestCallbackScope callback(*kernel::kernel_state());
+      // Use the kernel owned by this worker, not a process-global lookup.
+      kernel::KernelState::GuestCallbackScope callback(
+          *worker_thread_->kernel_state());
       if (!callback) continue;
       SCOPE_profile_cpu_i("apu", "xe::apu::AudioSystem->client_callback");
       uint64_t args[] = {client_callback_arg};
