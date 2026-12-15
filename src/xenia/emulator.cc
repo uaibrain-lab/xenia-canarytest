@@ -44,6 +44,7 @@
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/xam/achievement_manager.h"
+#include "xenia/kernel/xam/arara_achievement_events.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xdbf/spa_info.h"
 #include "xenia/kernel/xbdm/xbdm_module.h"
@@ -1788,6 +1789,26 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
     if (title_version.value != 0) {
       title_version_ = format_version(title_version);
     }
+  }
+
+  // The loaded executable, rather than the filename or SPA event, supplies
+  // the title ID. Admit before LoadSpaInfo emits catalogue definitions.
+  if (embedded_host_) {
+    uint64_t xuid = 0;
+    unsigned signed_in = 0;
+    auto* profiles = kernel_state_->xam_state()->profile_manager();
+    if (profiles) {
+      for (uint8_t slot = 0; slot < XUserMaxUserCount; ++slot) {
+        if (auto* profile = profiles->GetProfile(slot)) {
+          ++signed_in;
+          xuid = profile->xuid();
+        }
+      }
+    }
+    const auto title = title_id_.value_or(0);
+    kernel::xam::arara_achievement::AdmitTitle(
+        signed_in == 1 ? xuid : 0,
+        module->title_id() == title ? title : 0);
   }
 
   // Try and load the resource database (xex only).

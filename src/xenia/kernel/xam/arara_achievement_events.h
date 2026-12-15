@@ -15,7 +15,14 @@ using Sink = int (*)(void*, uint32_t kind, uint64_t xuid, uint32_t title_id,
                      const char* game_title, const char* label,
                      const char* description, const uint8_t* icon,
                      uint32_t icon_size);
+// v2 supplies the actual loaded title as well as the unique signed-in XUID.
+using TitleAdmission = int (*)(void*, uint64_t, uint32_t);
 inline std::mutex mutex;
+inline TitleAdmission title_admission = nullptr;
+inline void* title_admission_context = nullptr;
+inline uint32_t admitted_title = 0;
+inline uint64_t admitted_xuid = 0;
+inline bool admission_attempted = false;
 inline const void* owner = nullptr;
 inline Sink sink = nullptr;
 inline void* context = nullptr;
@@ -27,12 +34,49 @@ inline bool Bind(const void* candidate, Sink callback, void* ctx) {
   context = ctx;
   return true;
 }
+inline bool BindTitleAdmission(const void* candidate, TitleAdmission callback, void* ctx) {
+  std::lock_guard lock(mutex);
+  if (!candidate || !callback || (owner && owner != candidate)) return false;
+  owner = candidate;
+  title_admission = callback;
+  title_admission_context = ctx;
+  admitted_title = 0;
+  admitted_xuid = 0;
+  admission_attempted = false;
+  return true;
+}
+// Called once on the joined launch worker, before SPA definitions and guest
+// execution. No engine reentry or registration changes from this callback.
+inline void AdmitTitle(uint64_t xuid, uint32_t title) noexcept {
+  try {
+    std::lock_guard lock(mutex);
+    if (!title_admission) return;
+    if (admitted_title == title && admitted_xuid == xuid && title && xuid) return;
+    // A second distinct title must not open another session on this lease.
+    const bool first = !admission_attempted;
+    admission_attempted = true;
+    admitted_title = 0;
+    admitted_xuid = 0;
+    auto callback = title_admission;
+    // Consume the callback even when refused, but retain the gate.
+    if (!first || !callback || !xuid || !title) return;
+    if (callback(title_admission_context, xuid, title) == 1) {
+      admitted_title = title;
+      admitted_xuid = xuid;
+    }
+  } catch (...) {}
+}
 inline void Clear(const void* candidate) {
   std::lock_guard lock(mutex);
   if (owner == candidate) {
     sink = nullptr;
     context = nullptr;
     owner = nullptr;
+    title_admission = nullptr;
+    title_admission_context = nullptr;
+    admitted_title = 0;
+    admitted_xuid = 0;
+    admission_attempted = false;
   }
 }
 inline bool Emit(SpaInfo* spa, const AchievementTableEntry* entry,
@@ -40,6 +84,8 @@ inline bool Emit(SpaInfo* spa, const AchievementTableEntry* entry,
   try {
     std::lock_guard lock(mutex);
     if (!sink || !spa || !entry || !spa->title_id()) return false;
+    if (title_admission && (!admitted_title || spa->title_id() != admitted_title ||
+        (kind == 2 && xuid != admitted_xuid))) return false;
     const auto language = spa->default_language();
     auto title = spa->title_name();
     auto label = spa->GetStringTableEntry(language, entry->label_id);

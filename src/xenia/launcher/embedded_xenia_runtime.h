@@ -29,10 +29,17 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   // Callback must not reenter the engine; rejection never blocks guest boot.
   using AchievementAdmission = int (*)(void*, uint64_t);
   bool SetAchievementAdmission(AchievementAdmission callback, void* ctx) {
-    if (!context_.IsInUIThread() || used_ || released_ || !callback) return false;
+    if (!context_.IsInUIThread() || used_ || released_ || !callback || title_admission_registered_) return false;
     achievement_admission_ = callback;
     achievement_admission_context_ = ctx;
     return true;
+  }
+  bool SetTitleAchievementAdmission(
+      kernel::xam::arara_achievement::TitleAdmission callback, void* ctx) {
+    if (!context_.IsInUIThread() || used_ || released_ || achievement_admission_) return false;
+    title_admission_registered_ =
+        kernel::xam::arara_achievement::BindTitleAdmission(this, callback, ctx);
+    return title_admission_registered_;
   }
   bool SetAchievementSink(kernel::xam::arara_achievement::Sink sink, void* ctx);
 
@@ -43,6 +50,7 @@ class EmbeddedXeniaRuntime final : public RuntimeBackend {
   std::filesystem::path storage_root_;
   std::unique_ptr<Emulator> emulator_;
   std::unique_ptr<XeniaBackend> backend_;
+  bool title_admission_registered_ = false;
   AchievementAdmission achievement_admission_ = nullptr;
   void* achievement_admission_context_ = nullptr;
   bool frame_limit_overridden_ = false;

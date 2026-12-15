@@ -300,6 +300,19 @@ __declspec(dllexport) int uaibrain_xenia_core_set_achievement_admission_v1(
   }
 }
 
+// v2 admits only after the actual executable title ID is known.
+__declspec(dllexport) int uaibrain_xenia_core_set_achievement_admission_v2(
+    void* handle, xe::kernel::xam::arara_achievement::TitleAdmission callback,
+    void* context) noexcept {
+  if (!handle || !callback) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+               ->SetTitleAchievementAdmission(callback, context) ? 1 : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
 // Optional additive ABI extension, no change to the five original exports.
 __declspec(dllexport) int uaibrain_xenia_core_set_frame_limit_v1(
     void* handle, uint32_t fps) noexcept {
