@@ -59,8 +59,10 @@ inline void AdmitTitle(uint64_t xuid, uint32_t title) noexcept {
     admitted_xuid = 0;
     auto callback = title_admission;
     // Consume the callback even when refused, but retain the gate.
-    if (!first || !callback || !xuid || !title) return;
-    if (callback(title_admission_context, xuid, title) == 1) {
+    // A verified title with unknown/ambiguous XUID may notify a time-only
+    // host, but can never authorize an engine trophy sink.
+    if (!first || !callback || !title) return;
+    if (callback(title_admission_context, xuid, title) == 1 && xuid) {
       admitted_title = title;
       admitted_xuid = xuid;
     }
