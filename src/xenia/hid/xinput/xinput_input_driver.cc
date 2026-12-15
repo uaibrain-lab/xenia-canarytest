@@ -99,14 +99,42 @@ X_STATUS XInputInputDriver::Setup() {
 #endif
 }
 
+KeystrokeDrainStatus XInputInputDriver::ReadAndDiscardNativeKeystroke() {
+  if (!XInputGetKeystroke_) return KeystrokeDrainStatus::kError;
+  XINPUT_KEYSTROKE discarded{};
+  auto read = reinterpret_cast<decltype(&XInputGetKeystroke)>(XInputGetKeystroke_);
+  const DWORD status = read(XUserIndexAny, 0, &discarded);
+  if (status == ERROR_SUCCESS) return KeystrokeDrainStatus::kEvent;
+  if (status == ERROR_EMPTY || status == ERROR_DEVICE_NOT_CONNECTED)
+    return KeystrokeDrainStatus::kEmpty;
+  return KeystrokeDrainStatus::kError;
+}
+
 void XInputInputDriver::SetEmbeddedControls(uint32_t flags, uint32_t deadzone,
                                             uint32_t sensitivity, uint32_t rumble) {
+  std::lock_guard<std::mutex> lock(keystroke_mutex_);
+  if (!(embedded_controls_.load(std::memory_order_acquire) & 0x80u)) {
+    // A new guest must not receive queued presses from the previous session.
+    embedded_keystroke_gate_.RequireDrain();
+    embedded_keystroke_gate_.TryDrain(
+        [this]() { return ReadAndDiscardNativeKeystroke(); });
+  }
   embedded_controls_.store(0x80u | flags | (deadzone << 8) |
                            (sensitivity << 16) | (rumble << 24), std::memory_order_release);
 }
 
 void XInputInputDriver::SetEmbeddedInputBlocked(bool blocked) {
-  std::lock_guard<std::mutex> lock(vibration_mutex_);
+  std::scoped_lock lock(vibration_mutex_, keystroke_mutex_);
+  if (embedded_controls_.load(std::memory_order_acquire) & 0x80u) {
+    if (blocked) {
+      embedded_keystroke_gate_.RequireDrain();
+    } else {
+      // The guest was paused and could not consume native queued key events.
+      // Flush while input is still blocked, before permitting guest reads.
+      embedded_keystroke_gate_.TryDrain(
+          [this]() { return ReadAndDiscardNativeKeystroke(); });
+    }
+  }
   embedded_input_blocked_.store(blocked, std::memory_order_release);
   if (blocked && XInputSetState_) {
     XINPUT_VIBRATION zero{};
@@ -281,6 +309,13 @@ X_RESULT XInputInputDriver::SetState(uint32_t user_index,
 
 X_RESULT XInputInputDriver::GetKeystroke(uint32_t user_index, uint32_t flags,
                                          X_INPUT_KEYSTROKE* out_keystroke) {
+  std::lock_guard<std::mutex> lock(keystroke_mutex_);
+  if ((embedded_controls_.load(std::memory_order_acquire) & 0x80u) &&
+      !embedded_keystroke_gate_.AllowRead(
+          embedded_input_blocked_.load(std::memory_order_acquire),
+          [this]() { return ReadAndDiscardNativeKeystroke(); })) {
+    return ERROR_EMPTY;
+  }
   // We may want to filter flags/user_index before sending to native.
   // flags is reserved on desktop.
   DWORD result;

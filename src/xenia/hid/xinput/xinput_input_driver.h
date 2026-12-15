@@ -14,6 +14,7 @@
 #include <atomic>
 #include <mutex>
 #include "xenia/hid/input_driver.h"
+#include "xenia/hid/xinput/embedded_keystroke_gate.h"
 
 namespace xe {
 namespace hid {
@@ -43,6 +44,9 @@ class XInputInputDriver final : public InputDriver {
   // Disconnected-controller backoff belongs to this driver, not the DLL.
   std::array<std::atomic<uint64_t>, 4> last_invalid_time_{};
   std::mutex vibration_mutex_;
+  std::mutex keystroke_mutex_;
+  EmbeddedKeystrokeGate embedded_keystroke_gate_;
+  KeystrokeDrainStatus ReadAndDiscardNativeKeystroke();
   std::atomic<uint32_t> embedded_controls_{0};
   std::atomic<bool> embedded_input_blocked_{false};
   void* module_;
