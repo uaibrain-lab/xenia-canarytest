@@ -859,8 +859,10 @@ X_STATUS Emulator::DataMigration(const uint64_t xuid) {
     migration_status_message.append(
         " For more information check xenia.log file.");
   }
-  new xe::ui::HostNotificationWindow(imgui_drawer_, "Migration Status",
-                                     migration_status_message, 0);
+  if (imgui_drawer_) {
+    new xe::ui::HostNotificationWindow(imgui_drawer_, "Migration Status",
+                                       migration_status_message, 0);
+  }
   return X_STATUS_SUCCESS;
 }
 

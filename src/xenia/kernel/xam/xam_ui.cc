@@ -56,6 +56,13 @@ static void NotifySystemUIClosed() {
   thread.detach();
 }
 
+// With nobody to draw a question the title gets Xenia's own unattended answer
+// (the focused button, the default text) instead of an error that many titles
+// do not expect and retry forever.
+static bool Unattended() {
+  return cvars::headless || !kernel_state()->emulator()->imgui_drawer();
+}
+
 // Dialogs are drawn as soon as they're constructed, so they're created on the
 // UI thread together with their close callback.
 template <typename T>
@@ -342,7 +349,11 @@ static dword_result_t XamShowMessageBoxUi(
   }
 
   X_RESULT result;
-  if (cvars::headless) {
+  const bool passcode =
+      (flags & XMBox_PASSCODEMODE) || (flags & XMBox_VERIFYPASSCODEMODE);
+  if (cvars::headless || (Unattended() && !passcode)) {
+    XELOGI("XAM message box answered unattended ({}): {} - {}",
+           uint32_t(active_button), title, text);
     // Auto-pick the focused button.
     auto run = [result_ptr, active_button]() -> X_RESULT {
       result_ptr->ButtonPressed = static_cast<uint32_t>(active_button);
@@ -498,7 +509,7 @@ dword_result_t XamShowKeyboardUI_entry(
   auto buffer_size = static_cast<size_t>(buffer_length) * sizeof(char16_t);
 
   X_RESULT result;
-  if (cvars::headless) {
+  if (Unattended()) {
     auto run = [default_text, buffer, buffer_length,
                 buffer_size]() -> X_RESULT {
       // Redirect default_text back into the buffer.

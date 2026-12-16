@@ -8,6 +8,7 @@
  */
 
 #include "xenia/kernel/xam/achievement_manager.h"
+#include "xenia/kernel/xam/arara_achievement_events.h"
 #include "xenia/emulator.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/kernel/kernel_state.h"
@@ -50,7 +51,8 @@ void AchievementManager::EarnAchievement(const uint32_t user_index,
 void AchievementManager::EarnAchievement(const uint64_t xuid,
                                          const uint32_t title_id,
                                          const uint32_t achievement_id) const {
-  if (!DoesAchievementExist(achievement_id)) {
+  auto* spa = kernel_state()->xam_state()->spa_info();
+  if (!spa || spa->title_id() != title_id || !DoesAchievementExist(achievement_id)) {
     XELOGW(
         "{}: Achievement with ID: {} for title: {:08X} doesn't exist in "
         "database!",
@@ -63,26 +65,23 @@ void AchievementManager::EarnAchievement(const uint64_t xuid,
     backend->EarnAchievement(xuid, title_id, achievement_id);
   }
 
-  if (default_achievements_backend_->IsAchievementUnlocked(xuid, title_id,
-                                                           achievement_id)) {
-    return;
+  const auto before = default_achievements_backend_->GetAchievementInfo(
+      xuid, title_id, achievement_id);
+  const bool was_earned = before && before->IsUnlocked();
+  if (!was_earned) {
+    default_achievements_backend_->EarnAchievement(xuid, title_id,
+                                                   achievement_id);
   }
-
-  default_achievements_backend_->EarnAchievement(xuid, title_id,
-                                                 achievement_id);
-
-  if (!cvars::show_achievement_notification) {
-    return;
-  }
-
   const auto achievement = default_achievements_backend_->GetAchievementInfo(
       xuid, title_id, achievement_id);
-
-  if (!achievement) {
-    // Something went really wrong!
-    return;
+  if (!achievement || !achievement->IsUnlocked()) return;
+  // Emit on a real guest earn request even if the native GPD already earned it.
+  // The host filters its bound XUID/title/session and deduplicates local records.
+  const bool accepted = arara_achievement::Emit(
+      spa, spa->GetAchievement(achievement_id), 2, xuid);
+  if (!was_earned && !accepted && cvars::show_achievement_notification) {
+    ShowAchievementEarnedNotification(&achievement.value());
   }
-  ShowAchievementEarnedNotification(&achievement.value());
 }
 
 void AchievementManager::LoadTitleAchievements(const uint64_t xuid) const {
@@ -149,6 +148,8 @@ void AchievementManager::ShowAchievementEarnedNotification(
   ui::WindowedAppContext& app_context =
       emulator->display_window()->app_context();
   ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();
+  // The embedded host has no drawer and shows its own notice.
+  if (!imgui_drawer) return;
 
   app_context.CallInUIThread([imgui_drawer, description]() {
     new xe::ui::AchievementNotificationWindow(

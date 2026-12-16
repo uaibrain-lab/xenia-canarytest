@@ -18,6 +18,7 @@
 #include "xenia/kernel/xam/user_property.h"
 #include "xenia/kernel/xam/user_settings.h"
 #include "xenia/kernel/xam/user_tracker.h"
+#include "xenia/kernel/xam/arara_achievement_events.h"
 #include "xenia/kernel/xam/xdbf/gpd_info.h"
 
 DECLARE_int32(user_language);
@@ -355,6 +356,9 @@ void UserTracker::UpdateSpaInfo(SpaInfo* spa_info) {
   UpdateProfileGpd();
   UpdateTitleGpdFile();
   UpdateMissingAchievemntsIcons();
+  for (const auto* entry : spa_data_->GetAchievements()) {
+    arara_achievement::Emit(spa_data_, entry, 1, 0);
+  }
 }
 
 void UserTracker::UpdateTitleGpdFile() {

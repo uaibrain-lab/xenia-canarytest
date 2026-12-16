@@ -548,6 +548,35 @@ bool ProfileManager::CreateProfile(const std::string gamertag, bool autologin,
   return is_account_created;
 }
 
+bool ProfileManager::SignInOnly(const uint64_t xuid,
+                                const std::string& gamertag) {
+  if (!xuid) return false;
+  for (uint8_t slot = 0; slot < XUserMaxUserCount; ++slot) {
+    const auto* profile = GetProfile(slot);
+    if (profile && (slot != 0 || profile->xuid() != xuid)) Logout(slot, false);
+  }
+  if (!accounts_.contains(xuid)) {
+    const auto profile_path = GetProfilePath(xuid);
+    std::error_code ec;
+    // Also continues a creation that was interrupted before its account.
+    std::filesystem::create_directories(profile_path, ec);
+    if (ec) return false;
+    XCONTENT_DATA_INTERNAL data{};
+    data.title_id = kDashboardID;
+    data.content_type = XContentType::kProfile;
+    data.xuid = xuid;
+    data.set_file_name(fmt::format("{:016X}", xuid));
+    if (!kernel_state_->content_manager()->CreateAndMountPackage(
+            profile_path, fmt::format(kDefaultMountFormat, xuid), data) ||
+        !CreateAccount(xuid, gamertag)) {
+      return false;
+    }
+  }
+  if (!GetProfile(uint8_t(0))) Login(xuid, 0, false);
+  const auto* profile = GetProfile(uint8_t(0));
+  return profile && profile->xuid() == xuid;
+}
+
 bool ProfileManager::CreateProfile(const X_XAMACCOUNTINFO* account_info,
                                    uint64_t xuid) {
   if (!xuid) {

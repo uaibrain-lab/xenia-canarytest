@@ -17,6 +17,8 @@
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/hid/input_driver.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xam/profile_manager.h"
+#include "xenia/kernel/xam/xam_state.h"
 #include "xenia/hid/xinput/xinput_input_driver.h"
 #include "xenia/launcher/embedded_ui_drain.h"
 #include "xenia/launcher/game_upload_contract.h"
@@ -65,8 +67,11 @@ cvar::ConfigVar<uint64_t>* FrameLimitCvar() {
 // and draws it through the guest's existing presenter on its UI thread.
 class EmbeddedMenuOverlay final : public ui::UIDrawer {
  public:
-  EmbeddedMenuOverlay(ui::Presenter& presenter, ui::GraphicsProvider& provider)
-      : presenter_(presenter), drawer_(provider.CreateImmediateDrawer()) {
+  EmbeddedMenuOverlay(ui::Presenter& presenter, ui::GraphicsProvider& provider,
+                      size_t z_order = 1000)
+      : presenter_(presenter),
+        z_order_(z_order),
+        drawer_(provider.CreateImmediateDrawer()) {
     if (drawer_) drawer_->SetPresenter(&presenter_);
   }
   ~EmbeddedMenuOverlay() {
@@ -87,19 +92,26 @@ class EmbeddedMenuOverlay final : public ui::UIDrawer {
       texture_ = std::move(texture);
     }
     if (!registered_) {
-      presenter_.AddUIDrawerFromUIThread(this, 1000);
+      presenter_.AddUIDrawerFromUIThread(this, z_order_);
       registered_ = true;
     }
     presenter_.RequestUIPaintFromUIThread();
     return true;
   }
 
+  void Place(float left, float top, float right, float bottom) {
+    left_ = left;
+    top_ = top;
+    right_ = right;
+    bottom_ = bottom;
+  }
+
   void Draw(ui::UIDrawContext& context) override {
     if (!texture_) return;
     // Normalized coordinates stretch the menu to the actual current surface.
     const ui::ImmediateVertex vertices[] = {
-        {0, 0, 0, 0, UINT32_MAX}, {1, 0, 1, 0, UINT32_MAX},
-        {1, 1, 1, 1, UINT32_MAX}, {0, 1, 0, 1, UINT32_MAX}};
+        {left_, top_, 0, 0, UINT32_MAX}, {right_, top_, 1, 0, UINT32_MAX},
+        {right_, bottom_, 1, 1, UINT32_MAX}, {left_, bottom_, 0, 1, UINT32_MAX}};
     const uint16_t indices[] = {0, 1, 2, 0, 2, 3};
     ui::ImmediateDrawBatch batch;
     batch.vertices = vertices;
@@ -118,6 +130,8 @@ class EmbeddedMenuOverlay final : public ui::UIDrawer {
 
  private:
   ui::Presenter& presenter_;
+  const size_t z_order_;
+  float left_ = 0, top_ = 0, right_ = 1, bottom_ = 1;
   std::unique_ptr<ui::ImmediateDrawer> drawer_;
   std::unique_ptr<ui::ImmediateTexture> texture_;
   bool registered_ = false;
@@ -210,6 +224,21 @@ bool EmbeddedXeniaRuntime::SetFrameLimit(uint32_t fps) {
   return true;
 }
 
+bool EmbeddedXeniaRuntime::SetProfile(uint64_t xuid, std::string gamertag) {
+  // Offline accounts only: the top nibble of a local XUID is E.
+  if (!context_.IsInUIThread() || used_ || released_ || (xuid >> 60) != 0xE ||
+      gamertag.empty() || gamertag.size() > 15) return false;
+  profile_xuid_ = xuid;
+  profile_name_ = std::move(gamertag);
+  return true;
+}
+
+bool EmbeddedXeniaRuntime::SetAchievementSink(
+    kernel::xam::arara_achievement::Sink sink, void* context) {
+  return context_.IsInUIThread() && !used_ && !released_ &&
+         kernel::xam::arara_achievement::Bind(this, sink, context);
+}
+
 LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
   if (request.mode != ExecutionMode::kEmulated ||
       request.target_id != kXeniaEmulatorId || !request.path.is_absolute())
@@ -255,6 +284,13 @@ LaunchResult EmbeddedXeniaRuntime::Launch(const LaunchRequest& request) {
       Shutdown();
       return {false, "Xenia setup/presenter failed: " +
                      std::to_string(static_cast<uint32_t>(status))};
+    }
+    if (profile_xuid_) {
+      auto* xam = emulator_->kernel_state() ? emulator_->kernel_state()->xam_state()
+                                            : nullptr;
+      profile_ready_ = xam && xam->profile_manager() &&
+          xam->profile_manager()->SignInOnly(profile_xuid_, profile_name_);
+      if (!profile_ready_) XELOGE("Xenia: the host's profile cannot sign in");
     }
     if (!emulator_->processor() || !emulator_->processor()->stack_walker()) {
       Shutdown();
@@ -368,6 +404,28 @@ bool EmbeddedXeniaRuntime::SetMenuImage(const uint8_t* rgba, uint32_t width,
   return menu_overlay_->Set(rgba, width, height);
 }
 
+bool EmbeddedXeniaRuntime::SetNoticeImage(const uint8_t* rgba, uint32_t width,
+                                           uint32_t height, float left,
+                                           float top, float right,
+                                           float bottom) {
+  if (!context_.IsInUIThread() || released_) return false;
+  if (!rgba && !width && !height) {
+    notice_overlay_.reset();
+    return true;
+  }
+  if (!rgba || !width || !height || width > 1024 || height > 1024 ||
+      !(left >= 0 && left < right && right <= 1 && top >= 0 && top < bottom &&
+        bottom <= 1) ||
+      !backend_ || !emulator_ || !emulator_->graphics_system())
+    return false;
+  auto* graphics = emulator_->graphics_system();
+  if (!graphics->presenter() || !graphics->provider()) return false;
+  if (!notice_overlay_) notice_overlay_ = std::make_unique<EmbeddedMenuOverlay>(
+      *graphics->presenter(), *graphics->provider(), 900);
+  notice_overlay_->Place(left, top, right, bottom);
+  return notice_overlay_->Set(rgba, width, height);
+}
+
 bool EmbeddedXeniaRuntime::CaptureMenuBackdrop(uint8_t* rgba, size_t capacity,
                                                uint32_t* width, uint32_t* height) {
   if (!context_.IsInUIThread() || released_ || !width || !height ||
@@ -459,6 +517,8 @@ bool EmbeddedXeniaRuntime::Shutdown() {
       }
     }
   }
+  kernel::xam::arara_achievement::Clear(this);
+  notice_overlay_.reset();
   menu_overlay_.reset();
   menu_backdrop_ = {};
   ReleaseRuntime();
@@ -564,6 +624,32 @@ __declspec(dllexport) int uaibrain_xenia_core_boot_v1(
   }
 }
 
+// Additive ABI extensions, optional for the host and valid before boot only.
+// The account is created on first use; `gamertag` is UTF-8, 1 to 15 bytes.
+__declspec(dllexport) int uaibrain_xenia_core_set_profile_v1(
+    void* handle, uint64_t xuid, const char* gamertag) noexcept {
+  if (!handle || !gamertag) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetProfile(xuid, gamertag) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+__declspec(dllexport) int uaibrain_xenia_core_profile_ready_v1(
+    void* handle) noexcept {
+  return handle && static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+                       ->ProfileReady() ? 1 : 0;
+}
+// `context` must outlive a successful release. Calls come from engine threads.
+__declspec(dllexport) int uaibrain_xenia_core_set_achievement_sink_v1(
+    void* handle, xe::kernel::xam::arara_achievement::Sink sink,
+    void* context) noexcept {
+  if (!handle || !sink) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetAchievementSink(sink, context) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+
 // Additive ABI extension: pause/resume the actual guest, not just presentation.
 __declspec(dllexport) int uaibrain_xenia_core_set_paused_v1(
     void* handle, int paused) noexcept {
@@ -612,6 +698,17 @@ __declspec(dllexport) int uaibrain_xenia_core_set_menu_image_v1(
   try {
     return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
         ->SetMenuImage(rgba, width, height) ? 1 : 0;
+  } catch (...) { return 0; }
+}
+
+// Additive: a notice over the running title. Fractions of the surface, 0 to 1.
+__declspec(dllexport) int uaibrain_xenia_core_set_notice_image_v1(
+    void* handle, const uint8_t* rgba, uint32_t width, uint32_t height,
+    float left, float top, float right, float bottom) noexcept {
+  if (!handle) return 0;
+  try {
+    return static_cast<xe::launcher::EmbeddedXeniaRuntime*>(handle)
+        ->SetNoticeImage(rgba, width, height, left, top, right, bottom) ? 1 : 0;
   } catch (...) { return 0; }
 }
 

@@ -74,6 +74,10 @@ class ProfileManager {
   bool CreateProfile(const std::string gamertag, bool autologin,
                      bool default_xuid = false);
   bool CreateProfile(const X_XAMACCOUNTINFO* account_info, uint64_t xuid);
+  // Leaves exactly this account signed in, in slot 0, creating it on its first
+  // use. An embedding host has no sign-in screen, and without a profile titles
+  // can neither save nor earn achievements.
+  bool SignInOnly(uint64_t xuid, const std::string& gamertag);
 
   bool DeleteProfile(const uint64_t xuid);
 
