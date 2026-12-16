@@ -13,11 +13,12 @@
 #include <shlobj.h>
 #else
 #include <fcntl.h>
-#include <fileapifromapp.h>
 #include <roapi.h>
 #include <windows.storage.h>
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
+
+#include <fileapifromapp.h>  // Needs what the ones above include.
 #endif
 
 #include <string>
