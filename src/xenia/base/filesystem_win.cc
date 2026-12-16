@@ -12,6 +12,8 @@
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #include <shlobj.h>
 #else
+#include <fcntl.h>
+#include <fileapifromapp.h>
 #include <roapi.h>
 #include <windows.storage.h>
 #include <wrl/client.h>
@@ -58,7 +60,9 @@ HANDLE OpenNativeFile(const std::filesystem::path& path, DWORD access,
   parameters.dwSize = sizeof(parameters);
   parameters.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
   parameters.dwFileFlags = flags;
-  return CreateFile2(path.c_str(), access, share, disposition, &parameters);
+  // Also opens what the player authorized outside the package: USB drives.
+  return CreateFile2FromAppW(path.c_str(), access, share, disposition,
+                             &parameters);
 #endif
 }
 
@@ -130,6 +134,23 @@ bool CreateEmptyFile(const std::filesystem::path& path) {
 }
 
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+  // The CRT cannot open files on an authorized drive. Only reading needs to.
+  if (mode == "rb" || mode == "r") {
+    const HANDLE handle = OpenNativeFile(
+        path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING);
+    if (handle == INVALID_HANDLE_VALUE) return nullptr;
+    const int descriptor = _open_osfhandle(reinterpret_cast<intptr_t>(handle),
+                                           _O_RDONLY | _O_BINARY);
+    if (descriptor == -1) {
+      CloseHandle(handle);
+      return nullptr;
+    }
+    FILE* file = _fdopen(descriptor, "rb");
+    if (!file) _close(descriptor);
+    return file;
+  }
+#endif
   // Dumb, but OK.
   const auto wmode = xe::to_utf16(mode);
   return _wfopen(path.c_str(), reinterpret_cast<const wchar_t*>(wmode.c_str()));
@@ -267,7 +288,12 @@ std::unique_ptr<FileHandle> FileHandle::OpenExisting(
 
 std::optional<FileInfo> GetInfo(const std::filesystem::path& path) {
   WIN32_FILE_ATTRIBUTE_DATA data = {0};
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
   if (!GetFileAttributesEx(path.c_str(), GetFileExInfoStandard, &data)) {
+#else
+  if (!GetFileAttributesExFromAppW(path.c_str(), GetFileExInfoStandard,
+                                   &data)) {
+#endif
     return {};
   }
 
@@ -293,7 +319,13 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
   std::vector<FileInfo> result;
 
   WIN32_FIND_DATA ffd;
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
   HANDLE handle = FindFirstFileW((path / "*").c_str(), &ffd);
+#else
+  HANDLE handle =
+      FindFirstFileExFromAppW((path / "*").c_str(), FindExInfoBasic, &ffd,
+                              FindExSearchNameMatch, nullptr, 0);
+#endif
   if (handle == INVALID_HANDLE_VALUE) {
     return result;
   }

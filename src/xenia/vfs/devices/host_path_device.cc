@@ -30,7 +30,7 @@ HostPathDevice::HostPathDevice(const std::string_view mount_path,
 HostPathDevice::~HostPathDevice() = default;
 
 bool HostPathDevice::Initialize() {
-  if (!std::filesystem::exists(host_path_)) {
+  if (!xe::filesystem::GetInfo(host_path_)) {
     if (!read_only_) {
       // Create the path.
       std::filesystem::create_directories(host_path_);

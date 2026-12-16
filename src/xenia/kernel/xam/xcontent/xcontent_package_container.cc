@@ -73,9 +73,15 @@ ContentPackageContainer::~ContentPackageContainer() {
   root_name_ = std::nullopt;
 }
 
+// Unlike std::filesystem, also answers for files on an authorized drive.
+static size_t HostFileSize(const std::filesystem::path& path) {
+  const auto info = xe::filesystem::GetInfo(path);
+  return info ? info->total_size : 0;
+}
+
 bool ContentPackageContainer::LoadPackage(
     const std::filesystem::path& package_path, MappedMemory::Mode open_mode) {
-  if (std::filesystem::file_size(package_path) <
+  if (HostFileSize(package_path) <
       sizeof(XContentHeader) + sizeof(XContentMetadata)) {
     return false;
   }
@@ -223,19 +229,19 @@ size_t ContentPackageContainer::GetPackageSize() const {
 
   // Search for .data directory.
   if (header_.content_metadata.volume_type == XContentVolumeType::kSvod) {
-    size_t size = std::filesystem::file_size(GetPackageHostPath());
+    size_t size = HostFileSize(GetPackageHostPath());
 
     std::filesystem::path src_package_path = GetPackageHostPath();
     src_package_path += ".data";
 
     const auto files = xe::filesystem::ListFiles(src_package_path);
     for (const auto& file : files) {
-      size += std::filesystem::file_size(file.path / file.name);
+      size += HostFileSize(file.path / file.name);
     }
     return size;
   }
 
-  return std::filesystem::file_size(GetPackageHostPath());
+  return HostFileSize(GetPackageHostPath());
 }
 
 }  // namespace xam

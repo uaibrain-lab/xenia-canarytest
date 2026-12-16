@@ -15,6 +15,9 @@
 #include "xenia/base/math.h"
 #include "xenia/base/memory.h"
 #include "xenia/base/platform_win.h"
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#include <fileapifromapp.h>
+#endif
 
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | \
                             WINAPI_PARTITION_SYSTEM | WINAPI_PARTITION_GAMES)
@@ -30,7 +33,7 @@ HANDLE OpenMappedFile(const std::filesystem::path& path, DWORD access,
   return CreateFileW(path.c_str(), access, share, nullptr, disposition,
                      FILE_ATTRIBUTE_NORMAL, nullptr);
 #else
-  return CreateFile2(path.c_str(), access, share, disposition, nullptr);
+  return CreateFile2FromAppW(path.c_str(), access, share, disposition, nullptr);
 #endif
 }
 
