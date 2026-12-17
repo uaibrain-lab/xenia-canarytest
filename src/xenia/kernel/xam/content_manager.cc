@@ -369,6 +369,14 @@ std::vector<XCONTENT_DATA_INTERNAL> ContentManager::ListContent(
         auto file_infos = xe::filesystem::ListFiles(package_root);
 
         for (const auto& file_info : file_infos) {
+          // A multi-file package keeps its contents in "<package>.data": that
+          // folder is part of it, not content of its own.
+          if (file_info.type == xe::filesystem::FileInfo::Type::kDirectory &&
+              file_info.name.extension() == ".data" &&
+              std::filesystem::is_regular_file(file_info.path /
+                                               file_info.name.stem())) {
+            continue;
+          }
           if (std::unique_ptr<ContentPackage> package =
                   OpenPackage(file_info.path / file_info.name)) {
             if (!package->IsValidPackage()) {
